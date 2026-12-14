@@ -42,6 +42,20 @@ def navigation_check(page,root):
             expect(root.locator(".voice-page:visible")).to_have_id(key+"-page")
             assert page.evaluate("window.jishengCloseDialog()") is False
     root.locator('[data-page="compose"]').click()
+    settings = root.locator("#engine-link")
+    expect(settings).to_have_text("设置")
+    settings.click()
+    dialog = root.get_by_role("dialog", name="整段音色设置")
+    expect(dialog).to_be_visible()
+    dialog.get_by_role("button", name="男声 1", exact=True).click()
+    expect(dialog.get_by_role("button", name="男声 1", exact=True)).to_have_attribute("aria-pressed","true")
+    dialog.get_by_role("button", name="关闭").click()
+    expect(root.locator("#voice-options").get_by_role("button", name="男声 1", exact=True)).to_have_attribute("aria-pressed","true")
+    settings.click()
+    dialog.get_by_role("button", name="管理配音模型").click()
+    expect(dialog).to_be_hidden()
+    expect(root.locator("#models-page")).to_be_visible()
+    root.locator("#section-back").click()
     print("三个主入口、各页作品与模型、筛选、返回通过")
 
 

@@ -214,7 +214,6 @@
     const selected = takes.find(t => t.id === draft.refId);
     get("script").value = draft.text;
     get("script-count").textContent = draft.text.length + " / 1500";
-    get("engine-link").textContent = (draft.dots ? "DotTTS" : "轻量中文") + " ›";
     get("voice-options").hidden = draft.dots;
     pressed(get("voice-options"),draft.voice);
     get("reference-controls").hidden = !draft.dots;
@@ -351,6 +350,31 @@
     get("dialog-body").replaceChildren(...items);
     if (!dialog.open) PhoneDialogs.open(dialog,root);
     else get("close-dialog").focus({preventScroll:true});
+  }
+  function selectVoice(index) {
+    changeDraft("voice",index);
+    pressed(get("voice-options"),index);
+  }
+  function openVoiceSettings() {
+    const options = make("div",undefined,draft.dots ? "voice-options" : "voice-options four");
+    options.setAttribute("role","group");
+    options.setAttribute("aria-label",draft.dots ? "参考音色" : "内置音色");
+    if (draft.dots) {
+      options.append(button("导入参考音频",async ()=>{
+        await pick("ref");
+        dialog.close();
+      }),button("从作品选",()=>showPage("works",{pickFor:"compose"})));
+    } else {
+      voices.forEach((name,index)=>options.append(button(name,()=>{
+        selectVoice(index);
+        pressed(options,index);
+      })));
+      pressed(options,draft.voice);
+    }
+    const engine = draft.dots ? "DotTTS" : "轻量中文";
+    const reference = draft.dots ? make("p",get("reference-label").textContent) : null;
+    modal("整段音色设置",make("p","当前模型 · "+engine),...(reference ? [reference] : []),
+      options,button("管理配音模型",()=>showPage("models")));
   }
   function confirmAction(title,text,action) {
     modal(title,make("p",text),button("确认",async () => {
@@ -600,9 +624,7 @@
     if (!job && !working) status("");
     showPage(event.detail);
   });
-  voices.forEach((name,i)=>get("voice-options").append(button(name,()=>{
-    changeDraft("voice",i);pressed(get("voice-options"),i);
-  })));
+  voices.forEach((name,i)=>get("voice-options").append(button(name,()=>selectVoice(i))));
   examples.forEach(([name,description])=>get("design-presets").append(button(name,()=>{
     studio.design.description=description;studioField("description","design","description");queueSave();
   })));
@@ -657,7 +679,7 @@
   });
   attach("close-dialog",()=>dialog.close());
   dialog.addEventListener("close",()=>{ if (activePlayer?.range) stopAudio(); });
-  attach("engine-link",()=>showPage("models"));
+  attach("engine-link",openVoiceSettings);
   attach("open-works",()=>showPage("works"));
   attach("open-models",()=>showPage("models"));
   attach("section-back",()=>showPage(section));
