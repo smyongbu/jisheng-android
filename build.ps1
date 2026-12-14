@@ -1,0 +1,60 @@
+param([switch]$Online)
+$ErrorActionPreference='Stop'
+$secrets=Join-Path $env:LOCALAPPDATA 'Jisheng\Signing'
+New-Item -ItemType Directory -Path $secrets -Force | Out-Null
+$vault=Join-Path $secrets 'key.xml'
+$env:JISHENG_SIGN_FILE=Join-Path $secrets 'jisheng.p12'
+Push-Location $PSScriptRoot
+try {
+    if (!(Test-Path $vault)) {
+        if (Test-Path $env:JISHENG_SIGN_FILE) { throw '缺少签名口令文件，请恢复原签名备份' }
+        $bytes=New-Object byte[] 32
+        [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+        ConvertTo-SecureString ([Convert]::ToBase64String($bytes)) -AsPlainText -Force | Export-Clixml $vault
+    }
+    $env:JISHENG_SIGN_PASS=[System.Net.NetworkCredential]::new('',(Import-Clixml $vault)).Password
+    if (!(Test-Path $env:JISHENG_SIGN_FILE)) {
+        & "$env:JAVA_HOME/bin/keytool.exe" -genkeypair -noprompt -storetype PKCS12 -keystore $env:JISHENG_SIGN_FILE -alias jisheng -storepass:env JISHENG_SIGN_PASS -keypass:env JISHENG_SIGN_PASS -keyalg RSA -keysize 3072 -validity 12000 -dname 'CN=Jisheng Voice,OU=Mobile'
+        if ($LASTEXITCODE) {throw '签名初始化失败'}
+    }
+    foreach ($file in @('libaudiocpp.so','libjisheng.so')) {
+        if (!(Test-Path "app/src/main/jniLibs/arm64-v8a/$file")) { throw "缺少原生库 $file" }
+    }
+    $argsGradle=@(':app:assembleRelease')
+    if(!$Online){$argsGradle+='--offline'}
+    & .\gradlew.bat @argsGradle
+    if($LASTEXITCODE){throw '安卓构建失败'}
+    $apk='app/build/outputs/apk/release/app-release.apk'
+    & "$env:ANDROID_HOME/build-tools/36.0.0/apksigner.bat" verify --verbose $apk
+    if ($LASTEXITCODE) {throw 'APK 签名无效'}
+    & "$env:ANDROID_HOME/build-tools/36.0.0/zipalign.exe" -c -P 16 4 $apk
+    if ($LASTEXITCODE) {throw 'APK 内存页对齐失败'}
+    $manifest=& "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe" dump badging $apk
+    if ($LASTEXITCODE -or ($manifest -match 'android.permission.INTERNET') -or !($manifest -match "native-code: 'arm64-v8a'")) {
+        throw '安装包必须支持离线 ARM64'
+    }
+    $models=@{
+        'assets/lite/model.int8.onnx'='2945b8da9bd8af4ed22e6b1af4ea27f57c4ccc8791a817579afe295259576283'
+        'assets/asr/model.int8.onnx'='68c9c943840f7d9cf3e8a4970ba50f404feb5277f611fa82b7e72267786fa84a'
+    }
+    $bundle=[IO.Compression.ZipFile]::OpenRead((Get-Item $apk).FullName)
+    try {
+        $bad=$bundle.Entries | Where-Object {
+            $_.Length -gt 8000000000L -or
+            ($_.FullName -match '\.(onnx|gguf|pt|pth|safetensors|tflite)$' -and !$models.ContainsKey($_.FullName))
+        }
+        if($bad){throw '发现超限或未批准的模型文件'}
+        foreach ($name in $models.Keys) {
+            $stream=$bundle.GetEntry($name).Open()
+            try {
+                if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $models[$name]) {throw "模型校验失败 $name"}
+            } finally { $stream.Dispose() }
+        }
+    } finally { $bundle.Dispose() }
+    New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
+    Copy-Item -LiteralPath $apk -Destination 'dist/即声配音-0.1.0.apk'
+    Get-FileHash 'dist/即声配音-0.1.0.apk'
+} finally {
+    Remove-Item Env:JISHENG_SIGN_PASS,Env:JISHENG_SIGN_FILE -ErrorAction SilentlyContinue
+    Pop-Location
+}

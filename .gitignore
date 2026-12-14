@@ -1,0 +1,17 @@
+.gradle/
+build/
+local.properties
+*.jks
+*.keystore
+*.gguf
+.idea/
+*.apk
+dist/
+__pycache__/
+logs/
+app/src/main/assets/*.ttf
+app/src/main/assets/*.otf
+app/src/main/assets/lite/
+app/src/main/assets/asr/
+app/src/main/jniLibs/
+app/libs/

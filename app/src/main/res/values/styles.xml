@@ -1,0 +1,11 @@
+<resources>
+    <style name="Theme.Jisheng" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#131920</item>
+        <item name="android:colorAccent">#91B2FF</item>
+        <item name="android:statusBarColor">#131920</item>
+        <item name="android:navigationBarColor">#131920</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

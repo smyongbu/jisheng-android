@@ -1,0 +1,54 @@
+plugins { id 'com.android.application' }
+
+// The Windows Gradle test worker can misread a non-ASCII JVM classpath.
+if (providers.gradleProperty("testBuildDir").isPresent()) {
+    layout.buildDirectory.set(file(providers.gradleProperty("testBuildDir").get()))
+}
+
+android {
+    namespace = 'cn.jisheng.voice'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'cn.jisheng.voice'
+        minSdk = 28
+        targetSdk = 36
+        versionCode = 1
+        versionName = '0.1.0'
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    androidResources { noCompress += ['onnx', 'bin', 'fst', 'txt'] }
+    buildTypes {
+        debug { ndk { abiFilters 'arm64-v8a', 'x86_64' } }
+        release {
+            ndk { abiFilters 'arm64-v8a' }
+            if (System.getenv("JISHENG_SIGN_FILE")) {
+                signingConfig = signingConfigs.create("privateLocal") {
+                    storeFile = file(System.getenv("JISHENG_SIGN_FILE"))
+                    storePassword = System.getenv("JISHENG_SIGN_PASS")
+                    keyAlias = "jisheng"
+                    keyPassword = System.getenv("JISHENG_SIGN_PASS")
+                }
+            }
+        }
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            maxHeapSize = '3g'
+            systemProperty 'java.awt.headless','true'
+            if (System.getenv('JISHENG_TEST_SDK')) {
+                systemProperty 'robolectric.dependency.dir', System.getenv('JISHENG_TEST_SDK')
+            }
+            testLogging { events "failed", "passed"; exceptionFormat "full" }
+        }
+    }
+}
+dependencies {
+    implementation files('libs/sherpa-onnx-static-link-onnxruntime-2.0.1.aar')
+    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.3.21'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.17'
+}
