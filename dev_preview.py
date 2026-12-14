@@ -1,86 +1,430 @@
-"""Serve the screenshots rendered by the native Android UI smoke test."""
-
+"""Loopback development server. Both entry points use the packaged WebView source."""
+import argparse
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import uuid
+import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parent
+UI = ROOT / "app/src/main/assets/web"
+SHELL = ROOT / "dev/shell"
+STATIC = {
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".ttf": "font/ttf",
+}
+VOICES = ["女声 1", "女声 2", "男声 1", "男声 2"]
+MAX_WAVE = 100_000_000
+LOG = logging.getLogger("jisheng.preview")
 
 
-SCREENS = Path(__file__).resolve().parent / "app" / "build" / "screens"
-PAGES = {"first": "配音", "compose": "配音示例", "empty": "作品", "models": "模型"}
-WIDTHS = {"780": "常规屏", "640": "小屏"}
-CSS = """
-:root{color-scheme:dark} body{background:#131920;color:#eff4fc;font:16px system-ui;margin:0}
-header,main{max-width:900px;margin:auto;padding:16px} h1{font-size:24px;margin:0 0 8px}
-p{color:#b3c2d3;line-height:1.5} nav{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
-a{color:#c8dbff;text-decoration:none;border:1px solid #465569;padding:8px 12px;border-radius:8px}
-a[aria-current]{background:#213f38;color:#a5f2cc} a:focus-visible{outline:2px solid #96b9ff}
-figure{margin:0 auto;padding:7px;border:1px solid #465569;border-radius:24px;background:#1e2833}
-img{display:block;width:100%;border-radius:17px} .regular{max-width:390px}.small{max-width:320px}
-"""
+def page_html():
+    source = (UI / "index.html").read_text(encoding="utf-8")
+    app = source.split("<!-- app-start -->",1)[1].split("<!-- app-end -->",1)[0]
+    return (SHELL / "index.html").read_text(encoding="utf-8").replace("<!-- app-slot -->", app)
 
 
-def nav(options, active, query):
-    return "".join(
-        f'<a href="{query(key)}"{(" aria-current=true" if key == active else "")}>{label}</a>'
-        for key, label in options.items()
-    )
+def new_id():
+    return f"{int(time.time()*1000)}-{uuid.uuid4().hex[:8]}"
+
+
+def save_json(path, value):
+    temp = path.with_name(path.name + ".part")
+    try:
+        temp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+        os.replace(temp,path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+
+
+def validated_draft(data):
+    draft = {}
+    for key, size in (("text",1500),("style",80),("refId",100),("transcript",260)):
+        value = data.get(key,"")
+        if not isinstance(value,str) or len(value.encode("utf-16-le"))//2 > size or "\0" in value:
+            raise ValueError("输入文字超过限制或含无效字符")
+        draft[key] = value
+    for key,default,lo,hi in (("voice",0,0,3),("speed",100,80,130),("pause",160,0,800),("preset",0,-1,5)):
+        value = data.get(key,default)
+        if type(value) is not int or not lo <= value <= hi:
+            raise ValueError("配音设置超出范围")
+        draft[key] = value
+    draft["dots"] = False
+    return draft
+
+
+def wav_duration(path, verify_data=False):
+    with wave.open(str(path),"rb") as sound:
+        rate, count = sound.getframerate(), sound.getnframes()
+        if sound.getsampwidth() != 2 or sound.getnchannels() not in (1,2) or not 1000 <= rate <= 384000 or count <= 0:
+            raise ValueError("请选择 16 位 PCM 单声道或双声道 WAV")
+        if verify_data:
+            sound.setpos(count-1)
+            if len(sound.readframes(1)) != 2*sound.getnchannels():
+                raise ValueError("WAV 内容不完整")
+        return (count*1000 + rate-1)//rate
+
+
+class Workspace:
+    def __init__(self, data, python_path):
+        self.data = data
+        data.mkdir(parents=True,exist_ok=True)
+        self.environment = dict(os.environ, PYTHONUTF8="1")
+        if python_path:
+            self.environment["PYTHONPATH"] = str(python_path)
+        self.lock = threading.RLock()
+        self.job = {}
+        self.process = None
+        self.engine = subprocess.run(
+            [sys.executable,"-c","import numpy, sherpa_onnx"],env=self.environment,
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15).returncode == 0
+
+    def path(self, id, suffix):
+        if not isinstance(id,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}",id):
+            raise ValueError("无效的作品编号")
+        return self.data / (id + suffix)
+
+    def take(self, id):
+        path = self.path(id,".wav")
+        if not path.is_file() or not self.path(id,".json").is_file():
+            raise ValueError("作品不存在")
+        return path
+
+    def commit(self, file, meta):
+        id = new_id()
+        meta = dict(meta,id=id,time=int(time.time()*1000),duration=wav_duration(file,True))
+        wav = self.path(id,".wav")
+        os.replace(file,wav)
+        try:
+            save_json(self.path(id,".json"),meta)
+        except Exception:
+            wav.unlink()
+            raise
+        return meta
+
+    def state(self):
+        takes = [read_json(file) for file in sorted(self.data.glob("[0-9]*.json"),reverse=True)
+                 if file.with_suffix(".wav").is_file()]
+        return {"takes":takes,"draft":read_json(self.data/"draft.json"),"job":
+                self.job.get("id","") if self.job.get("state") == "busy" else "",
+                "models":[{"name":name,"installed":False,"deviceOnly":True}
+                          for name in ("DotTTS MeanFlow","DotTTS Edit")],"engine":self.engine}
+
+    def worker_command(self,*args):
+        return [sys.executable,str(ROOT/"dev/engine.py"),*map(str,args)]
+
+    def worker_result(self, output):
+        try:
+            data = json.loads(output.splitlines()[-1])
+        except (IndexError, json.JSONDecodeError) as exc:
+            raise ValueError("本机音频引擎未返回有效结果，请查看开发日志") from exc
+        if "error" in data:
+            raise ValueError(data["error"])
+        return data["result"]
+
+    def launch(self, kind, data):
+        self.ensure_idle()
+        if not self.engine:
+            raise ValueError("本机轻量引擎未就绪，请安装 sherpa-onnx 与 numpy")
+        if kind == "tts":
+            if data.get("dots"):
+                raise ValueError("DotTTS 请在手机上运行")
+            meta = validated_draft(data)
+            if not re.search(r"\w",meta["text"]):
+                raise ValueError("请先输入台词")
+            meta["name"] = VOICES[meta["voice"]]
+        elif kind == "asr":
+            meta = {"id":data["id"]}
+            self.take(meta["id"])
+        else:
+            raise ValueError("无效任务")
+        self.job = {"id":new_id(),"state":"busy","info":"正在载入本机模型"}
+        threading.Thread(target=self.run_job,args=(self.job,kind,meta),daemon=True).start()
+        return {"id":self.job["id"]}
+
+    def run_job(self, job, kind, meta):
+        with tempfile.TemporaryDirectory(dir=self.data) as directory:
+            work=Path(directory)
+            try:
+                if kind == "tts":
+                    config=work/"config.json"
+                    save_json(config,meta)
+                    command=self.worker_command("tts",config,work/"take.wav")
+                else:
+                    command=self.worker_command("asr",self.take(meta["id"]))
+                with self.lock:
+                    if job["state"] != "busy":
+                        return
+                    log=(work/"worker.log").open("w+",encoding="utf-8")
+                    self.process = subprocess.Popen(command,env=self.environment,stdout=subprocess.PIPE,stderr=log,
+                                                    encoding="utf-8",errors="replace",
+                                                    creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                    process = self.process
+                try:
+                    try:
+                        output,_ = process.communicate(timeout=900)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.communicate()
+                        raise ValueError("本机处理超时")
+                    log.seek(0)
+                    details=log.read()
+                    if details:
+                        LOG.info("音频引擎任务 %s %s\n%s",job["id"],kind,details[-2400:])
+                finally:
+                    log.close()
+                with self.lock:
+                    if job["state"] != "busy":
+                        return
+                    result=self.worker_result(output)
+                    if kind == "tts":
+                        self.commit(work/"take.wav",meta)
+                        job.update(state="ok",info="配音已保存到作品")
+                    else:
+                        job.update(state="transcribed",info=result["text"])
+            except Exception as exc:
+                LOG.exception("音频任务 %s 失败",job["id"])
+                with self.lock:
+                    if job["state"] == "busy":
+                        job.update(state="error",info=str(exc))
+            finally:
+                with self.lock:
+                    self.process=None
+
+    def ensure_idle(self):
+        if self.job.get("state") == "busy" or self.process is not None:
+            raise ValueError("请等当前任务完成")
+
+    def dispatch(self, action, payload):
+        with self.lock:
+            if action=="state":
+                return self.state()
+            if action=="draft":
+                save_json(self.data/"draft.json",validated_draft(payload))
+                return {}
+            if action=="start":
+                return self.launch(payload["kind"],payload["data"])
+            if action=="job":
+                if payload["id"] != self.job.get("id"):
+                    return {"state":"error","info":"任务已结束"}
+                return dict(self.job)
+            if action=="cancel":
+                if payload["id"] != self.job.get("id") or self.job.get("state") != "busy":
+                    raise ValueError("任务已结束")
+                self.job.update(state="error",info="已取消任务")
+                if self.process is not None and self.process.poll() is None:
+                    self.process.kill()
+                return {}
+            if action in ("delete","trim"):
+                self.ensure_idle()
+            if action=="delete":
+                self.take(payload["id"]).unlink()
+                self.path(payload["id"],".json").unlink()
+                return {}
+            if action in ("peaks","analyze","trim"):
+                file=self.take(payload["id"])
+                with tempfile.TemporaryDirectory(dir=self.data) as directory:
+                    out=Path(directory)/"trim.wav"
+                    result=subprocess.run(self.worker_command(action,file,out,payload.get("start",0),payload.get("end",0)),
+                        capture_output=True,encoding="utf-8",env=self.environment,timeout=60,
+                        creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+                    value=self.worker_result(result.stdout)
+                    if action=="trim":
+                        self.commit(out,{"name":"裁剪片段","text":"裁剪 · "+read_json(file.with_suffix(".json")).get("text","")})
+                    return value
+        raise ValueError("不支持此操作")
 
 
 class Preview(BaseHTTPRequestHandler):
-    def send_content(self, content_type, payload, status=200, cache="no-store"):
+    def allowed_host(self):
+        return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+
+    def headers_for(self, status, content_type, length, **extra):
         self.send_response(status)
-        self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", cache)
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'self'; frame-ancestors 'none'")
+        self.send_header("Content-Type",content_type)
+        self.send_header("Content-Length",str(length))
+        self.send_header("Cache-Control","no-store")
+        self.send_header("X-Content-Type-Options","nosniff")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                         "img-src 'self'; font-src 'self'; media-src 'self'; connect-src 'self'; "
+                         "frame-ancestors 'none'; form-action 'none'; base-uri 'none'")
+        for key,value in extra.items():
+            self.send_header(key.replace("_","-"),value)
         self.end_headers()
+
+    def respond(self, content_type, payload, status=200):
+        self.headers_for(status,content_type,len(payload))
         self.wfile.write(payload)
 
+    def json_response(self,payload,status=200):
+        self.respond("application/json; charset=utf-8",json.dumps(payload,ensure_ascii=False).encode(),status)
+
     def do_GET(self):
-        if self.headers.get("Host") != "127.0.0.1:17894":
+        if not self.allowed_host():
             self.send_error(400)
             return
-        url = urlsplit(self.path)
-        if url.path == "/preview.css":
-            self.send_content("text/css; charset=utf-8", CSS.encode())
-            return
-        if url.path == "/screen.png":
-            params = parse_qs(url.query)
-            page = params.get("page", ["first"])[0]
-            width = params.get("width", ["780"])[0]
-            if page not in PAGES or width not in WIDTHS:
-                self.send_error(404)
+        path=urlsplit(self.path).path
+        try:
+            if path=="/":
+                self.respond("text/html; charset=utf-8",page_html().encode())
                 return
+            if path=="/favicon.ico":
+                self.headers_for(204,"image/x-icon",0)
+                return
+            if path.startswith("/audio/") and path.endswith(".wav"):
+                self.audio(self.server.workspace.take(path[7:-4]))
+                return
+            match=re.fullmatch(r"/(ui|shell)/([A-Za-z0-9_.-]+)",path)
+            if match:
+                folder, name=match.groups()
+                file=(UI if folder=="ui" else SHELL)/name
+                if file.suffix in STATIC and file.is_file():
+                    self.respond(STATIC[file.suffix],file.read_bytes())
+                    return
+        except (OSError,ValueError):
+            LOG.warning("资源读取失败 %s",path,exc_info=True)
+        self.send_error(404)
+
+    def audio(self,file):
+        with file.open("rb") as source:
+            full=file.stat().st_size
+            start,end=0,full-1
+            request=self.headers.get("Range")
+            if request:
+                match=re.fullmatch(r"bytes=(\d{0,12})-(\d{0,12})",request)
+                if not match or not any(match.groups()):
+                    self.headers_for(416,"audio/wav",0,Content_Range=f"bytes */{full}")
+                    return
+                first,last=match.groups()
+                if not first:
+                    start=max(full-int(last),0)
+                else:
+                    start=int(first)
+                    if last:
+                        end=min(end,int(last))
+                if start>end:
+                    self.headers_for(416,"audio/wav",0,Content_Range=f"bytes */{full}")
+                    return
+            length=end-start+1
+            headers={"Accept_Ranges":"bytes"}
+            if request:
+                headers["Content_Range"]=f"bytes {start}-{end}/{full}"
+            self.headers_for(206 if request else 200,"audio/wav",length,**headers)
+            source.seek(start)
+            left=length
             try:
-                image = (SCREENS / f"{page}-{width}.png").read_bytes()
-            except OSError:
-                self.send_content("text/plain; charset=utf-8", "请先运行原生界面测试生成截图。".encode(), 503)
-                return
-            self.send_content("image/png", image)
+                while left and (block:=source.read(min(left,65536))):
+                    self.wfile.write(block)
+                    left-=len(block)
+            except (BrokenPipeError,ConnectionResetError):
+                pass
+
+    def do_POST(self):
+        origin=f"http://127.0.0.1:{self.server.server_port}"
+        if not self.allowed_host() or self.headers.get("Origin") != origin:
+            self.json_response({"error":"仅允许本机开发页面调用"},403)
             return
-        if url.path != "/":
-            self.send_error(404)
+        path=urlsplit(self.path).path
+        if not re.fullmatch(r"/api/[A-Za-z]+",path):
+            self.json_response({"error":"接口不存在"},404)
             return
-        params = parse_qs(url.query)
-        page = params.get("page", ["first"])[0]
-        page = page if page in PAGES else "first"
-        width = params.get("width", ["780"])[0]
-        width = width if width in WIDTHS else "780"
-        page_nav = nav(PAGES, page, lambda p: f"/?page={p}&amp;width={width}")
-        width_nav = nav(WIDTHS, width, lambda w: f"/?page={page}&amp;width={w}")
-        size = "regular" if width == "780" else "small"
-        html = f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>即声配音手机开发页</title><link rel="stylesheet" href="/preview.css">
-<header><h1>即声配音手机开发页</h1>
-<p>原生 Android 界面截图。可切换页面和屏幕尺寸，适合查看与标注。</p>
-<nav aria-label="页面">{page_nav}</nav><nav aria-label="尺寸">{width_nav}</nav></header>
-<main><figure class="{size}"><img src="/screen.png?page={page}&amp;width={width}" alt="{PAGES[page]} · {WIDTHS[width]}"></figure></main></html>"""
-        self.send_content("text/html; charset=utf-8", html.encode())
+        action=path.removeprefix("/api/")
+        try:
+            length=int(self.headers.get("Content-Length","0"))
+            limit=MAX_WAVE if action=="upload" else 20000
+            if not 0 < length <= limit:
+                raise ValueError("请求或 WAV 大小超出限制")
+            if action=="upload":
+                if self.headers.get_content_type()!="audio/wav": raise ValueError("文件类型应为 WAV")
+                result=self.upload(length)
+            else:
+                if self.headers.get_content_type()!="application/json": raise ValueError("请求格式错误")
+                data=json.loads(self.rfile.read(length))
+                if not isinstance(data,dict): raise ValueError("请求格式错误")
+                result=self.server.workspace.dispatch(action,data)
+            self.json_response({"result":result})
+        except (ValueError, KeyError, TypeError, OSError, wave.Error, EOFError, subprocess.TimeoutExpired) as exc:
+            LOG.warning("操作 %s 失败",action,exc_info=True)
+            self.json_response({"error":str(exc)[:240] or "请求或音频文件不完整"},400)
+
+    def upload(self,length):
+        workspace=self.server.workspace
+        filename=unquote(self.headers.get("X-File-Name","导入音频"))[:150]
+        with tempfile.TemporaryDirectory(dir=workspace.data) as folder:
+            path=Path(folder)/"upload.wav"
+            with path.open("wb") as dest:
+                left=length
+                while left:
+                    block=self.rfile.read(min(left,65536))
+                    if not block: raise ValueError("文件未传输完整")
+                    dest.write(block)
+                    left-=len(block)
+            duration=wav_duration(path,True)
+            if self.headers.get("X-Import-Kind")=="ref" and not 1000<=duration<=12000:
+                raise ValueError("参考音频请选 1 至 12 秒的 WAV")
+            with workspace.lock:
+                workspace.ensure_idle()
+                return workspace.commit(path,{"name":"导入 WAV","text":filename})
+
+    def log_message(self, format_string, *args):
+        LOG.info(format_string,*args)
 
 
-if __name__ == "__main__":
-    with ThreadingHTTPServer(("127.0.0.1", 17894), Preview) as server:
-        print("http://127.0.0.1:17894/", flush=True)
-        server.serve_forever()
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--port",type=int,default=17894)
+    parser.add_argument("--data",type=Path,default=Path(os.environ["LOCALAPPDATA"])/"Jisheng/Development")
+    parser.add_argument("--python-path",type=Path)
+    parser.add_argument("--check",action="store_true")
+    args=parser.parse_args()
+    if args.check:
+        assert page_html().count('id="phoneApp"')==1
+        for name in ("app.js","app.css","phone-dialog.js","phone-dialog.css","ui.ttf"):
+            assert (UI/name).is_file(), name
+        print("正式 WebView 资源和统一手机框入口检查通过")
+        return
+    logs=ROOT/"logs"
+    logs.mkdir(exist_ok=True)
+    formatter=logging.Formatter("%(asctime)s %(levelname)s %(message)s")
+    for name,level in (("normal.log",logging.INFO),("error.log",logging.WARNING)):
+        handler=logging.FileHandler(logs/name,encoding="utf-8")
+        handler.setLevel(level)
+        handler.setFormatter(formatter)
+        LOG.addHandler(handler)
+    LOG.setLevel(logging.INFO)
+    try:
+        local_deps=Path(os.environ.get("JISHENG_PREVIEW_PYTHON_PATH") or
+                       Path(os.environ.get("ANDROID_HOME","D:/X86/AndroidSDK")).parent/"AndroidData/Jisheng/lite-dev/testpackages")
+        workspace=Workspace(args.data,args.python_path or (local_deps if local_deps.is_dir() else None))
+        with ThreadingHTTPServer(("127.0.0.1",args.port),Preview) as server:
+            server.workspace=workspace
+            LOG.info("开发页启动，端口=%d，同源入口=%s，轻量引擎=%s",args.port,UI,workspace.engine)
+            print(f"http://127.0.0.1:{args.port}/",flush=True)
+            server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    except Exception:
+        LOG.exception("开发入口启动失败")
+        raise
+
+
+if __name__=="__main__":
+    main()

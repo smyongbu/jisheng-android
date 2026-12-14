@@ -1,6 +1,6 @@
 @echo off
 pushd "%~dp0"
-python dev_preview.py
+python -X utf8 dev_preview.py %*
 set "preview_exit=%ERRORLEVEL%"
 popd
 exit /b %preview_exit%

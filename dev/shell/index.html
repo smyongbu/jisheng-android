@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN" data-preview-key="jisheng-android">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>即声配音手机开发</title>
+  <link rel="stylesheet" href="/shell/preview.css">
+
+<link rel="stylesheet" href="/shell/ratio-tooltips.css"><link rel="stylesheet" href="/shell/preview-theme.css"><script src="/shell/preview-theme.js"></script><link rel="stylesheet" href="/ui/phone-dialog.css"><link rel="stylesheet" href="/ui/app.css"></head>
+<body>
+  <div class="preview-layout">
+    <aside class="preview-guide">
+
+      <h1 id="previewTitle">即声配音手机开发</h1>
+      <div class="size-switch" aria-label="页面快捷入口">
+        <button type="button" data-preview-action="compose">配音</button>
+        <button type="button" data-preview-action="works">作品</button><button type="button" data-preview-action="models">模型</button>
+      </div>
+      <details id="previewSettings">
+        <summary>预览设置</summary>
+        <div class="preview-theme-controls"><label><input id="previewDarkMode" type="checkbox" role="switch">暗黑模式</label></div>
+        <p class="screen-ratio">屏幕比例（长边:短边）</p><div class="size-switch ratios" role="group" aria-label="屏幕比例"><button type="button" data-ratio="16" aria-pressed="false">16:9</button><button type="button" data-ratio="18" aria-pressed="false">18:9</button><button type="button" data-ratio="19.5" aria-pressed="true" class="is-active">19.5:9</button><button type="button" data-ratio="20" aria-pressed="false">20:9</button></div>
+      <div class="size-switch preview-mode" aria-label="缩放模式"><select id="scaleSelect" aria-label="预览缩放" title="选择自适应或固定缩放百分比"><option value="auto" selected>自适应</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option><option value="125">125%</option></select><label class="gesture-color-control" for="gestureColor">手势区<select id="gestureColor" aria-label="系统手势区域颜色"><option value="#000000">纯黑</option><option value="#151515" selected>深灰</option><option value="#e5e5e5">浅灰</option><option value="#ffffff">白色</option></select></label></div>
+      </details>
+      <p>可直接选中手机内的控件批注。浏览器生成的配音保存在电脑开发目录。</p>
+    </aside>
+    <section class="phone-stage" aria-label="手机界面预览">
+      <div class="phone-frame" id="phoneFrame">
+        <div class="template-status" aria-label="模拟手机状态栏"><span>23:51</span><span>5G　▰ 84%</span></div>
+        <!-- app-slot -->
+        <div class="android-gesture-bar" aria-hidden="true"><i></i></div>
+      </div>
+    </section>
+  </div>
+
+
+  <script src="/shell/preview.js"></script>
+<script src="/shell/ratio-tooltips.js"></script><script src="/ui/phone-dialog.js"></script><script src="/shell/preview-panel.js"></script><script defer src="/ui/app.js"></script></body>
+</html>

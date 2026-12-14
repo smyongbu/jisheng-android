@@ -1,0 +1,63 @@
+:root { color-scheme: light; font-family: "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif; color: #101828; background: #e9edf5; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; }
+button { font: inherit; }
+.preview-layout { min-height: 100vh; display: grid; grid-template-columns: minmax(280px, 360px) minmax(420px, 1fr); }
+.preview-guide { padding: 48px 36px; background: #fff; border-right: 1px solid #d6deeb; }
+.preview-label { margin: 0 0 10px; color: #275be8; font-weight: 750; }
+.preview-guide h1 { margin: 0 0 18px; font-size: 34px; letter-spacing: -.04em; }
+.preview-guide p, .preview-guide li { color: #526079; line-height: 1.75; }
+.preview-guide ul { padding-left: 20px; margin: 24px 0; }
+.screen-ratio { margin: 28px 0 8px; font-weight: 700; color: #344054 !important; }
+.size-switch { display: flex; flex-wrap: wrap; gap: 8px; }
+.size-switch button, .reload, .annotation-link { min-height: 44px; border: 1px solid #cbd5e1; border-radius: 12px; padding: 0 14px; background: #fff; color: #344054; cursor: pointer; }
+.size-switch button.is-active { border-color: #315de7; background: #eef3ff; color: #204bcf; }
+.annotation-link { display: flex; width: 100%; margin-top: 12px; align-items: center; justify-content: center; border-color: #315de7; background: #315de7; color: #fff; font-weight: 700; text-decoration: none; }
+.reload { width: 100%; margin-top: 8px; }
+button:focus-visible, .annotation-link:focus-visible { outline: 3px solid rgba(49,93,231,.3); outline-offset: 2px; }
+.phone-stage { padding: 30px; display: grid; place-items: start center; overflow: auto; }
+.phone-frame { box-sizing: content-box; width: 411px; min-width: 360px; aspect-ratio: 9 / 19.5; height: auto; display: grid; grid-template-rows: minmax(0, 1fr) 22px; border: 10px solid #111827; border-radius: 34px; overflow: hidden; background: #f6f8fc; box-shadow: 0 24px 70px rgba(29,41,57,.22); transition: width 180ms ease; }
+.phone-frame iframe { width: 100%; height: 100%; border: 0; background: #f6f8fc; }
+.android-gesture-bar { display: grid; place-items: center; background: #fff; }
+.android-gesture-bar i { display: block; width: 38%; height: 4px; border-radius: 999px; background: #656565; }
+@media (max-width: 820px) {
+  .preview-layout { display: block; }
+  .preview-guide { border-right: 0; border-bottom: 1px solid #d6deeb; padding: 28px 22px; }
+  .phone-stage { padding: 20px 8px; place-items: start; overflow-x: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .phone-frame { transition: none; } }
+
+.preview-guide h1{font-weight:500}.preview-guide{background:#faf9fc}.preview-guide a{color:#6652c6}.annotation-link{background:#6652c6!important;color:white!important;border-color:#6652c6}.size-switch button.is-active{background:#eee8f8;color:#5743ad;border-color:#6652c6}
+
+.phone-frame #phoneApp{width:100%;height:100%;min-height:0}.annotation-help{font-size:13px;padding:12px 0}
+
+/* 外壳适配窗口高度，手机内容保持所选逻辑宽度 */
+.phone-stage{position:sticky;top:0;height:100vh;min-width:0;padding:20px;overflow:hidden;align-self:start;place-items:center}
+.phone-frame{transition:none;flex-shrink:0}
+.preview-guide{max-height:100vh;overflow:auto}
+@media(max-width:820px){.preview-layout{display:flex;flex-direction:column}.phone-stage{position:relative;order:-1;width:100%;height:100vh;flex-shrink:0}.preview-guide{max-height:none;overflow:visible}}
+
+.preview-mode{margin-bottom:10px}#percentOptions{margin-bottom:10px}#percentOptions[hidden]{display:none}#scaleStatus{font-size:12px;margin:10px 0}.phone-stage.manual-scale{overflow:auto;place-items:start center}
+
+#scaleSelect{font:inherit;min-height:44px;padding:0 32px 0 14px;border:1px solid #cbd5e1;border-radius:12px;background:#fff;color:#344054;cursor:pointer}#scaleSelect:focus-visible{outline:3px solid #a18be8;outline-offset:2px}
+
+/* 比例与缩放为两组独立控件 */
+.preview-guide .ratios{margin-bottom:18px}
+.preview-guide .preview-mode{margin-top:0}
+
+.preview-mode{align-items:center;gap:12px;flex-wrap:wrap}
+.gesture-color-control{display:flex;align-items:center;gap:8px;font-size:13px;color:#344054}
+.gesture-color-control select{font:inherit;min-height:44px;padding:0 24px 0 10px;border:1px solid #cbd5e1;border-radius:12px;background:#fff;color:#344054;cursor:pointer}
+.gesture-color-control select:focus-visible{outline:3px solid #a18be8;outline-offset:2px}
+:root[data-preview-theme="dark"] .ratio-tooltip-card{background:#222832;color:#e0e7ef;border-color:#3d4858}
+#phoneApp{position:relative;width:100%;height:100%;overflow:hidden;isolation:isolate}
+#previewSettings { margin: 22px 0 28px; }
+#previewSettings summary { cursor: pointer; width: fit-content; padding: 10px 14px; border: 1px solid #8591a2; border-radius: 12px; }
+#previewSettings[open] summary { margin-bottom: 16px; }
+#testHeading { font-size: 18px; margin-bottom: 12px; }
+.preview-guide button[aria-pressed="true"][data-preview-toggle] { border-color: currentColor; box-shadow: inset 0 -3px currentColor; }
+.phone-frame:has(.template-status) { position: relative; grid-template-rows: 32px minmax(0, 1fr) 22px; }
+.template-status { display: flex; align-items: center; justify-content: space-between; padding: 0 22px; background: #121518; color: white; font-size: 13px; }
+#notificationPanel { position: absolute; z-index: 2; inset: 32px 0 auto; padding: 20px; color: #172033; background: #eef1f6; box-shadow: 0 8px 20px #0003; }
+#notificationPanel h2 { font-size: 18px; margin: 0; }
+#notificationPanel button { cursor: pointer; min-height: 44px; }

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>即声配音</title>
+<link rel="stylesheet" href="/ui/phone-dialog.css">
+<link rel="stylesheet" href="/ui/app.css">
+<script defer src="/ui/phone-dialog.js"></script>
+<script defer src="/ui/app.js"></script>
+</head><body class="app-window">
+<!-- app-start -->
+<div id="phoneApp" aria-label="即声配音">
+  <div class="voice-layout">
+    <div class="voice-content">
+      <header class="voice-header">
+        <span class="voice-logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <h1 id="page-title">即声配音</h1>
+        <button id="import-wave" type="button" class="voice-link" hidden>导入 WAV</button>
+      </header>
+      <main id="compose-page" class="voice-page">
+        <section class="voice-card">
+          <div class="voice-title"><label for="script">整段台词</label><output id="script-count">0 / 1500</output></div>
+          <textarea id="script" rows="4" maxlength="1500" placeholder="输入或粘贴台词，换行分段"></textarea>
+        </section>
+        <section class="voice-card">
+          <div class="voice-title"><h2>整段音色</h2><button id="engine-link" type="button" class="voice-link">轻量中文 ›</button></div>
+          <div id="voice-options" class="voice-options four" role="group" aria-label="内置音色"></div>
+          <div id="reference-controls" hidden>
+            <p id="reference-label"></p>
+            <div id="reference-player"></div>
+            <div class="voice-options"><button type="button" id="import-reference">导入参考</button><button type="button" id="pick-reference">从作品选</button><button type="button" id="reset-reference">恢复默认</button></div>
+            <label id="transcript-label" for="reference-text">参考文本（可选）</label>
+            <textarea id="reference-text" maxlength="260" rows="2" placeholder="填写参考音频的原话"></textarea>
+          </div>
+        </section>
+        <section class="voice-card">
+          <h2 id="style-title">朗读节奏</h2>
+          <div id="presets" class="voice-options three" role="group" aria-label="朗读预设"></div>
+          <label id="style-label" hidden>语气描述<textarea id="style" maxlength="80" rows="2" placeholder="例如轻快、亲切"></textarea></label>
+          <label id="speed-row" class="voice-slider"><span>语速</span><input id="speed" type="range" min="80" max="130" value="100"><output for="speed" id="speed-value">100%</output></label>
+          <label class="voice-slider"><span>句间</span><input id="pause" type="range" min="0" max="800" step="5" value="160"><output for="pause" id="pause-value">160 ms</output></label>
+          <p id="style-hint"></p>
+        </section>
+      </main>
+      <main id="works-page" class="voice-page" hidden><div id="takes"></div></main>
+      <main id="models-page" class="voice-page" hidden><div id="models"></div></main>
+    </div>
+    <div class="voice-dock">
+      <p id="activity" role="status" aria-live="polite" hidden></p>
+      <button id="generate" type="button" class="voice-primary">生成整段配音</button>
+    </div>
+    <nav class="voice-nav" aria-label="主导航">
+      <button type="button" data-page="compose" aria-current="page"><span class="nav-icon" aria-hidden="true">◉</span>配音</button>
+      <button type="button" data-page="works"><span class="nav-icon" aria-hidden="true">▤</span>作品</button>
+      <button type="button" data-page="models"><span class="nav-icon" aria-hidden="true">▱</span>模型</button>
+    </nav>
+  </div>
+  <dialog id="voice-dialog" aria-labelledby="dialog-title">
+    <div class="phone-dialog-heading"><h2 id="dialog-title"></h2><button type="button" id="close-dialog" aria-label="关闭">×</button></div>
+    <div id="dialog-body"></div>
+    <p id="dialog-status" role="status" aria-live="polite" hidden></p>
+  </dialog>
+  <input id="browser-wave" type="file" accept=".wav,audio/wav" hidden>
+</div>
+<!-- app-end -->
+</body></html>

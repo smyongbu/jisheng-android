@@ -1,0 +1,9 @@
+#phoneApp {
+ .phone-dialog-layer{position:absolute;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:#0008;overflow:hidden}
+ .phone-dialog-layer[hidden]{display:none}
+ .phone-dialog-layer dialog{position:relative;inset:auto;transform:none;margin:0;width:100%;max-width:440px;max-height:100%;min-width:0;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere;border:0;border-radius:20px;padding:20px;background:var(--phone-dialog-background,#fff);color:var(--phone-dialog-text,#172033);scrollbar-width:none}
+ .phone-dialog-layer dialog::-webkit-scrollbar{display:none}
+ .phone-dialog-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;top:-20px;padding:10px 0;background:var(--phone-dialog-background,#fff)}
+ .phone-dialog-heading h2{font-size:20px;margin:0;font-weight:500}
+ .phone-dialog-heading button{min-width:44px;min-height:44px;font-size:24px;border:0;background:transparent;color:inherit;cursor:pointer}
+}

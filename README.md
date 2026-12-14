@@ -26,8 +26,12 @@
 
 ## 本地构建与验证
 
-运行 `启动手机开发页.cmd` 后打开 [手机开发页](http://127.0.0.1:17894/)。页面显示由原生 Android 测试从正式源码渲染的截图，可切换页面和屏幕尺寸。修改源码后运行 `./test.ps1` 并刷新页面。应用内交互和配音功能请在 Android 设备上验证。
+运行 `启动手机开发页.cmd` 后打开 [手机开发页](http://127.0.0.1:17894/)。统一手机框来自「安卓通用 UI 浏览」的同文档模板。手机内的控件可直接操作和批注。APK 与浏览器均加载 `app/src/main/assets/web`，保存前端文件后刷新页面即可检查改动。运行 `启动手机开发页.cmd --check` 可检查入口文件。
+
+浏览器端通过回环服务运行轻量中文配音和转录，使用 APK 携带的相同 ONNX 模型。电脑上安装 `sherpa-onnx==2.0.1` 和 `numpy` 即可运行，也可用 `JISHENG_PREVIEW_PYTHON_PATH` 指向已有环境。开发作品保存在本机用户应用数据的 `Jisheng/Development`。手机端使用 Android 本地引擎和设备里的作品目录，DotTTS 安装、克隆和语气编辑在安卓端操作。手机 APK 无联网权限。
+
+Android 的主界面只从本地 HTTPS 资源映射加载，消息通道绑定到该界面。开发服务的 `POST /api/state` 返回草稿、作品和任务编号，`POST /api/start` 接受 `{kind:"tts",data:{text,voice,speed,pause}}` 或 `{kind:"asr",data:{id}}`，`POST /api/job` 按 `{id}` 查询进度。这些接口只接受开发页同源请求。
 
 用 PowerShell 7 执行 `./build.ps1`，首次没有缓存时加 `-Online`。使用 Android SDK 36、Build Tools 36.0.0、JDK 17 以上、Gradle 9.4.1。脚本在当前 Windows 账户的本地应用数据目录中单独保管签名，覆盖安装时需要沿用原签名。仓库附有已编译 ARM64 库，可用 `native/build-audiocpp.ps1` 和 `native/build-jni.ps1` 依次重建。
 
-`./test.ps1` 运行 WAV、分段、编辑指令检查，离屏检查两种屏幕宽度下的交互和内存拦截，再执行 Android Lint。离屏测试检查任务提交和取消，不替代 Android 原生推理测试。构建阶段还有签名、16 KB 对齐、权限、模型白名单和哈希检查。手机验证可在飞行模式下选同一音色，用同一段文字分别选择「自然连贯」和「科技新品」，检查两段 WAV 内容是否完整、时长是否不同，再重启确认作品仍在。
+`./test.ps1` 检查 WAV、分段、编辑指令、WebView 的本地安全策略、音频分段读取并运行 Android Lint。安装 Playwright 后，`python -X utf8 tests/check_web.py` 在隔离目录中用无头浏览器检查统一手机框、临时 CSS 批注、生成、试听、转录和历史操作。可用 `JISHENG_BROWSER` 指定本机 Chromium 或 Edge。构建阶段还检查签名、16 KB 对齐、权限、模型白名单和哈希。手机验收时可切到飞行模式，生成一段配音并从作品页试听，再重启确认作品仍可播放。

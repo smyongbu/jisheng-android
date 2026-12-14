@@ -1,0 +1,58 @@
+@font-face{font-family:VoiceUI;src:url("/ui/ui.ttf");font-style:normal;font-weight:350 500;font-display:swap}
+body.app-window{margin:0;background:#131920}
+.app-window #phoneApp{height:100vh;height:100dvh}
+#phoneApp{--bg:#131920;--card:#1e2833;--field:#172029;--border:#435366;--text:#eff4fc;--muted:#b4c2d2;--blue:#a7c4ff;--green:#a2e8c9;--mint:#213f38;--primary:#fa845d;--phone-dialog-background:#1e2833;--phone-dialog-text:#eff4fc;color-scheme:dark;color:var(--text);background:var(--bg);font:400 15px VoiceUI,system-ui,sans-serif;font-synthesis:none}
+#phoneApp *{box-sizing:border-box}
+#phoneApp{position:relative}
+#phoneApp [hidden]{display:none!important}
+#phoneApp h1,#phoneApp h2,#phoneApp p{margin:0}
+#phoneApp h1{font-size:1.46rem;font-weight:500}
+#phoneApp h2,#phoneApp .voice-title{font-size:1.04rem;font-weight:500}
+#phoneApp p,#phoneApp output{color:var(--muted);font-size:.85rem;line-height:1.6}
+#phoneApp p{margin-top:6px}
+#phoneApp button,#phoneApp textarea,#phoneApp input{font:inherit}
+#phoneApp button{border:1px solid var(--border);background:var(--field);color:var(--text);border-radius:10px;cursor:pointer;min-height:44px;padding:6px 8px;line-height:1.25}
+#phoneApp button:disabled{opacity:.55;cursor:default}
+#phoneApp :is(button,textarea,input):focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+#phoneApp :is(button[aria-pressed=true],button.is-active){background:var(--mint);border-color:#6aa089;color:var(--green)}
+#phoneApp textarea{display:block;width:100%;border:1px solid var(--border);border-radius:10px;padding:10px 12px;background:var(--field);color:var(--text);resize:vertical;line-height:1.55;margin-top:9px}
+#phoneApp textarea::placeholder{color:#a1b1c3}
+#phoneApp .voice-layout{height:100%;max-width:640px;margin-inline:auto;display:flex;flex-direction:column;min-height:0}
+#phoneApp .voice-content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 15px 16px;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+#phoneApp .voice-header,#phoneApp .voice-title{display:flex;align-items:center;gap:9px;justify-content:space-between}
+#phoneApp .voice-header{padding:16px 0 4px;min-height:58px;justify-content:flex-start}
+#phoneApp .voice-header h1{flex:1}
+#phoneApp .voice-logo{height:30px;display:inline-flex;align-items:center;gap:2px;color:var(--blue)}
+#phoneApp .voice-logo i{width:2px;height:10px;background:currentColor;border-radius:2px}
+#phoneApp .voice-logo i:nth-child(1),#phoneApp .voice-logo i:last-child{height:3px}
+#phoneApp .voice-logo i:nth-child(3),#phoneApp .voice-logo i:nth-child(5){height:18px}
+#phoneApp .voice-logo i:nth-child(4){height:28px}
+#phoneApp .voice-card{margin-top:12px;background:var(--card);border:1px solid var(--border);border-radius:15px;padding:13px}
+#phoneApp .voice-card + .voice-card{margin-top:11px}
+#phoneApp .voice-link{background:transparent;border-color:transparent;color:var(--blue);padding:4px;min-height:36px}
+#phoneApp .voice-options{display:flex;gap:6px;margin-top:9px}
+#phoneApp .voice-options button{flex:1;min-width:0}
+#phoneApp .voice-options.three,#phoneApp .voice-options.four{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+#phoneApp .voice-options.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+#phoneApp .voice-slider{display:grid;grid-template-columns:2.8rem minmax(0,1fr) 4.5rem;gap:6px;align-items:center;min-height:42px;color:var(--muted)}
+#phoneApp .voice-slider output{text-align:end;color:var(--blue);font-variant-numeric:tabular-nums}
+#phoneApp input[type=range]{width:100%;margin:0;accent-color:var(--blue);min-height:30px}
+#phoneApp .voice-dock{padding:0 15px 8px}
+#phoneApp .voice-dock p{padding-bottom:6px;color:var(--blue);overflow-wrap:anywhere}
+#phoneApp .voice-primary{width:100%;min-height:48px;color:#27140e;background:var(--primary);border-color:transparent;font-weight:500}
+#phoneApp .voice-nav{display:flex;gap:6px;padding:5px 8px;background:#18202a}
+#phoneApp .voice-nav button{flex:1;display:grid;place-items:center;gap:2px;min-height:50px;background:transparent;border-color:transparent;color:var(--muted);font-size:.82rem}
+#phoneApp .voice-nav [aria-current]{color:var(--blue);background:#24334a}
+#phoneApp .nav-icon{font-size:1.18rem}
+#phoneApp .take-title{overflow-wrap:anywhere}
+#phoneApp .take-play{display:grid;grid-template-columns:3.3rem minmax(0,1fr) 3.3rem;align-items:center;gap:6px;margin-top:8px}
+#phoneApp .take-play output{text-align:right;font-variant-numeric:tabular-nums}
+#phoneApp #reference-controls label,#phoneApp #style-label{display:block;margin-top:10px;color:var(--muted)}
+#phoneApp #dialog-body{padding:12px;display:grid;gap:8px;white-space:pre-line}
+#phoneApp #dialog-body p{white-space:pre-line}
+#phoneApp #dialog-body label{display:grid;gap:3px}
+#phoneApp #dialog-body .wave-plot{width:100%;height:64px}
+#phoneApp .model-card p{white-space:pre-line}
+#phoneApp .model-card .voice-title output{color:var(--green)}
+#phoneApp .voice-empty{margin-top:13px}
+#phoneApp .visual-error{color:#ffb9ab!important}
