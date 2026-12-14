@@ -18,10 +18,12 @@
   const titles = {compose:"即声配音",design:"音色设计",clone:"声音克隆",works:"我的作品",models:"本地模型"};
   const studio = {design:{description:examples[0][1],text:""},clone:{refId:"",transcript:"",text:""}};
   const isStudio = key => key==="design" || key==="clone";
+  const takeSection = take => isStudio(take?.kind) ? take.kind : "compose";
   const fireReady = () => !!models[2]?.installed;
   const snapshot = () => ({...draft, ...studio});
   let cloneTranscription = "", fileTarget = "";
   let draft = {...defaults}, takes = [], models = [], page = "compose", job = "";
+  let section = "compose", showAll = false;
   let working = false, pendingTimer = 0, jobTimer = 0, fileMode = "", referencePick = false;
   const dialog = get("voice-dialog");
   const audio = new Audio();
@@ -114,18 +116,32 @@
     audio.removeAttribute("src");
     audio.load();
   }
-  function showPage(next) {
+  function showPage(next, {parent=section, all=false, pickFor=false}={}) {
     if (!Object.prototype.hasOwnProperty.call(titles,next)) return;
     flushDraft();
     if (dialog.open) dialog.close();
     stopAudio();
     page = next;
+    const nested = next==="works" || next==="models";
+    section = nested ? parent : next;
+    referencePick = pickFor;
+    showAll = all || !!referencePick;
+    for (const key of Object.keys(titles)) get(key+"-page").hidden = key !== next;
     for (const item of root.querySelectorAll("[data-page]")) {
-      if (item.dataset.page === next) item.setAttribute("aria-current","page");
+      if (item.dataset.page === section) item.setAttribute("aria-current","page");
       else item.removeAttribute("aria-current");
-      get(item.dataset.page+"-page").hidden = item.dataset.page !== next;
     }
-    get("page-title").textContent = titles[next];
+    get("page-title").textContent = referencePick ? "选择参考录音" : titles[next];
+    root.querySelector(".voice-logo").hidden = nested;
+    get("open-works").hidden = get("open-models").hidden = nested;
+    get("section-back").hidden = !nested;
+    get("section-scope").hidden = !nested || !!referencePick;
+    if (nested) {
+      const label = next==="works" ? "作品" : "模型";
+      get("show-current").textContent = (section==="compose" ? "配音" : titles[section])+label;
+      get("show-all").textContent = "全部"+label;
+      pressed(get("section-scope"),showAll ? 1 : 0);
+    }
     get("import-wave").hidden = next !== "works" || !!referencePick;
     get("studio-model").hidden=!isStudio(next);
     if (isStudio(next)) paintStudio();
@@ -298,15 +314,16 @@
   function paintWorks() {
     const list = get("takes");
     list.replaceChildren();
-    if (referencePick) list.append(make("p","请选择 1 至 12 秒的音频作为参考音色。"),
-      button("取消选择",()=>{const target=referencePick;referencePick=false;showPage(target);},"voice-link"));
-    if (!takes.length) {
+    if (referencePick) list.append(make("p","请选择 1 至 12 秒的音频作为参考音色。"));
+    const visible = showAll ? takes : takes.filter(take=>takeSection(take)===section);
+    if (!visible.length) {
       const empty = make("section",undefined,"voice-card voice-empty");
-      empty.append(make("h2","还没有作品"),make("p","生成配音或导入 WAV 后，可在这里播放、裁剪和转录。"));
+      empty.append(make("h2","还没有"+(showAll ? "作品" : get("show-current").textContent)),
+        make("p",takes.length ? "切换到「全部作品」可查看其他页面生成的录音。" : "生成或导入 WAV 后，可在这里播放、裁剪和转录。"));
       list.append(empty);
       return;
     }
-    for (const take of takes) {
+    for (const take of visible) {
       const card = make("section",undefined,"voice-card");
       card.dataset.takeId = take.id;
       const date = new Date(take.time).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -424,7 +441,7 @@
         const from=Number(start.range.value),to=Number(end.range.value);
         if (to-from<100) throw new Error("请保留至少 0.1 秒音频");
         await fileAction("trim",{id:take.id,start:from,end:to},"正在裁剪");
-        dialog.close(); paintWorks(); status("裁剪已另存");
+        showSavedWave(); status("裁剪已另存");
       }));
     update();
     peaks=(await api("peaks",{id:take.id})).peaks;
@@ -433,7 +450,6 @@
   function validReference(take) { return take && take.duration>=1000 && take.duration<=12000; }
   function setReference(take,target="compose") {
     if (!validReference(take)) throw new Error("请选择或裁剪为 1 至 12 秒的参考音频");
-    referencePick=false;
     const text=(take.speed || isStudio(take.kind)) && take.text.length<=260 ? take.text : "";
     if (target==="clone") {
       studio.clone.refId=take.id;studio.clone.transcript=text;
@@ -441,10 +457,14 @@
       if (!job) status("");
       return;
     }
-    if (!models[0]?.installed) { status("请先导入 MeanFlow 模型"); showPage("models"); return; }
+    if (!models[0]?.installed) { status("请先导入 MeanFlow 模型"); showPage("models",{parent:"compose"}); return; }
     if (!draft.dots) switchEngine(true);
     draft.refId=take.id; draft.transcript=text;
     queueSave(); showPage("compose");
+  }
+  function showSavedWave() {
+    // Imported and trimmed WAVs have no studio kind. Keep them visible, including in the reference picker.
+    showPage("works",{all:showAll || isStudio(section),pickFor:referencePick});
   }
   async function pick(kind) {
     if (job || working) throw new Error("请等当前任务完成");
@@ -459,8 +479,8 @@
     const outcome=await fileAction("pick",{kind},model?"选择模型后将复制并校验文件，请稍候":"等待文件选择");
     if (outcome.cancelled) return;
     if (kind === "ref") setReference(takes.find(t=>t.id===outcome.id),target);
-    else if (kind === "wav") showPage("works");
-    else { showPage(target); status("模型导入完成"); }
+    else if (kind === "wav") showSavedWave();
+    else { showPage(target,{all:showAll}); status("模型导入完成"); }
   }
   async function exportTake(take) {
     if (preview) {
@@ -490,10 +510,12 @@
       }
       list.append(card);
     };
-    add("轻量中文","内置","Kokoro · 约 125 MB\n四种中文音色，支持合成语速和句间停顿。",
+    const composition = showAll || section==="compose";
+    if (composition) add("轻量中文","内置","Kokoro · 约 125 MB\n四种中文音色，支持合成语速和句间停顿。",
       button(draft.dots?"使用轻量配音":"当前使用中",()=>switchEngine(false)));
-    add("中文转录","内置","Zipformer · 约 26 MB\n在作品页转录最长 2 分钟的中文 WAV。");
+    if (composition || section==="clone") add("中文转录","内置","Zipformer · 约 26 MB\n用于录音原话识别和作品转录。");
     for (const [i,model] of models.entries()) {
+      if (i===2 ? !showAll && !isStudio(section) : !composition) continue;
       const buttons=[];
       if (i===2 && model.installed) {
         buttons.push(button("音色设计",()=>showPage("design")),button("声音克隆",()=>showPage("clone")));
@@ -520,7 +542,7 @@
       add(model.name,state,["约 2.97 GB · 原声合成与参考音色克隆","约 2.96 GB · 语气与语速编辑，需要 MeanFlow",
         "约 4.15 GB · 音色设计和声音克隆共用\nfireredtts3-instruct-q8_0.gguf"][i],...buttons);
     }
-    if (preview) list.append(make("p","浏览器使用本机开发服务，作品独立保存。DotTTS 导入在 Android 端验证。"));
+    if (preview && composition) list.append(make("p","浏览器使用本机开发服务，作品独立保存。DotTTS 导入在 Android 端验证。"));
   }
   async function startJob(kind,data) {
     if (job || working) throw new Error("请等当前任务完成");
@@ -542,7 +564,10 @@
       status(update.info,update.state==="error");
       if (update.state==="busy") { jobTimer=setTimeout(pollJob,800); return; }
       job="";updateJobButton();
-      if (update.state==="ok") { await updateState();referencePick=false;showPage("works"); }
+      if (update.state==="ok") {
+        await updateState();
+        showPage("works",{parent:takeSection(takes[0])});
+      }
       if (update.state==="transcribed") {
         const text=make("textarea",update.info);text.rows=5;text.setAttribute("aria-label","转录文本");
         if (cloneTranscription) {
@@ -570,13 +595,12 @@
     get(id).onclick = () => Promise.resolve().then(handler).catch(error=>status(error.message,true));
   };
   for (const item of root.querySelectorAll("[data-page]")) item.onclick=()=>{
-    referencePick=false;
     if (!job && !working) status("");
     showPage(item.dataset.page);
   };
   window.addEventListener("preview-action",event=>{
     if (!job && !working) status("");
-    referencePick=false;showPage(event.detail);
+    showPage(event.detail);
   });
   voices.forEach((name,i)=>get("voice-options").append(button(name,()=>{
     changeDraft("voice",i);pressed(get("voice-options"),i);
@@ -602,7 +626,7 @@
   });
   attach("studio-model-link",()=>showPage("models"));
   attach("import-clone",()=>pick("ref"));
-  attach("choose-clone",()=>{referencePick="clone";showPage("works");});
+  attach("choose-clone",()=>showPage("works",{pickFor:"clone"}));
   attach("clear-clone",()=>{
     stopAudio();studio.clone.refId="";studio.clone.transcript="";queueSave();paintStudio();
   });
@@ -635,9 +659,14 @@
   attach("close-dialog",()=>dialog.close());
   dialog.addEventListener("close",()=>{ if (activePlayer?.range) stopAudio(); });
   attach("engine-link",()=>showPage("models"));
+  attach("open-works",()=>showPage("works"));
+  attach("open-models",()=>showPage("models"));
+  attach("section-back",()=>showPage(section));
+  attach("show-current",()=>{ if (showAll) showPage(page); });
+  attach("show-all",()=>{ if (!showAll) showPage(page,{all:true}); });
   attach("import-wave",()=>pick("wav"));
   attach("import-reference",()=>pick("ref"));
-  attach("pick-reference",()=>{referencePick="compose";showPage("works");});
+  attach("pick-reference",()=>showPage("works",{pickFor:"compose"}));
   attach("reset-reference",()=>{ draft.refId="";draft.transcript="";queueSave();paintCompose();});
   window.addEventListener("pagehide",flushDraft);
   document.addEventListener("visibilitychange",()=>{ if (document.hidden) { audio.pause();flushDraft(); } });
@@ -654,11 +683,15 @@
       if (!response.ok || data.error) throw new Error(data.error);
       await updateState();
       if (mode==="ref") setReference(takes.find(t=>t.id===data.result.id),target);
-      else showPage("works");
+      else showSavedWave();
       status("已导入 WAV");
     } catch(error) {status(error.message,true);}
     finally {working=false;updateJobButton();}
   };
-  window.jishengCloseDialog = () => { if (dialog.open) { dialog.close(); return true; } return false; };
+  window.jishengCloseDialog = () => {
+    if (dialog.open) { dialog.close(); return true; }
+    if (page!==section) { showPage(section); return true; }
+    return false;
+  };
   initialize().catch(error=>status(error.message,true));
 })();

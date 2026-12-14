@@ -20,8 +20,11 @@ body.app-window{margin:0;background:#131920}
 #phoneApp .voice-layout{height:100%;max-width:640px;margin-inline:auto;display:flex;flex-direction:column;min-height:0}
 #phoneApp .voice-content{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 15px 16px;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
 #phoneApp .voice-header,#phoneApp .voice-title{display:flex;align-items:center;gap:9px;justify-content:space-between}
-#phoneApp .voice-header{padding:16px 0 4px;min-height:58px;justify-content:flex-start}
+#phoneApp .voice-header{padding:10px 0 4px;min-height:58px;justify-content:flex-start}
 #phoneApp .voice-header h1{flex:1}
+#phoneApp .voice-header .voice-link{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:44px;min-width:44px;white-space:nowrap}
+#phoneApp .voice-header svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+#phoneApp #section-back{margin-left:-8px;gap:0}
 #phoneApp .voice-logo{height:30px;display:inline-flex;align-items:center;gap:2px;color:var(--blue)}
 #phoneApp .voice-logo i{width:2px;height:10px;background:currentColor;border-radius:2px}
 #phoneApp .voice-logo i:nth-child(1),#phoneApp .voice-logo i:last-child{height:3px}
@@ -40,7 +43,7 @@ body.app-window{margin:0;background:#131920}
 #phoneApp .voice-dock{padding:0 15px 8px}
 #phoneApp .voice-dock p{padding-bottom:6px;color:var(--blue);overflow-wrap:anywhere}
 #phoneApp .voice-primary{width:100%;min-height:48px;color:#27140e;background:var(--primary);border-color:transparent;font-weight:500}
-#phoneApp .voice-nav{display:grid;grid-template-columns:1fr 1.25fr 1.25fr 1fr 1fr;gap:2px;padding:5px 6px;background:#18202a}
+#phoneApp .voice-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:2px;padding:5px 6px;background:#18202a}
 #phoneApp .voice-nav button{display:grid;place-items:center;grid-template-rows:22px auto;gap:3px;min-width:0;padding:5px 1px;min-height:52px;background:transparent;border-color:transparent;color:var(--muted);font-size:.82rem}
 #phoneApp .voice-nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
 #phoneApp .studio-tools{display:flex;justify-content:flex-end;gap:14px;margin:5px 0 -5px}

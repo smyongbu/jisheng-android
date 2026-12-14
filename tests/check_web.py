@@ -16,15 +16,51 @@ from playwright.sync_api import sync_playwright, expect
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def navigation_check(page,root):
+    tabs=root.locator(".voice-nav button")
+    expect(tabs).to_have_text([re.compile("配音$"),"音色设计","声音克隆"])
+    expect(page.locator("[data-preview-action]")).to_have_count(3)
+    for key,name in [("compose","配音"),("design","音色设计"),("clone","声音克隆")]:
+        page.locator(f'[data-preview-action="{key}"]').click()
+        tab=root.locator(f'[data-page="{key}"]')
+        for target,label in [("works","作品"),("models","模型")]:
+            root.locator(".voice-header").get_by_role("button",name=label,exact=True).click()
+            expect(tab).to_have_attribute("aria-current","page")
+            expect(root.locator(".voice-page:visible")).to_have_id(target+"-page")
+            expect(root.locator("#show-current")).to_have_text(name+label)
+            expect(root.locator("#show-current")).to_have_attribute("aria-pressed","true")
+            if target=="models":
+                headings=root.locator("#models h2").all_text_contents()
+                assert ("轻量中文" in headings)==(key=="compose"),headings
+                assert ("中文转录" in headings)==(key!="design"),headings
+                assert any("FireRed" in h for h in headings)==(key!="compose"),headings
+                root.locator("#show-all").click()
+                expect(root.locator("#models h2")).to_have_count(5)
+                assert page.evaluate("window.jishengCloseDialog()") is True
+            else:
+                root.locator("#section-back").click()
+            expect(root.locator(".voice-page:visible")).to_have_id(key+"-page")
+            assert page.evaluate("window.jishengCloseDialog()") is False
+    root.locator('[data-page="compose"]').click()
+    print("三个主入口、各页作品与模型、筛选、返回通过")
+
+
 def studio_check(page,url):
     root=page.locator("#phoneApp")
     def go(name):
         root.locator(f'[data-page="{name}"]').click()
         expect(root.locator(f"#{name}-page")).to_be_visible()
     def play_and_check(count,kind):
-        expect(root.locator("#works-page")).to_be_visible(timeout=300000)
+        # Match the engine's 900 s timeout on a cold model load. Fail early on a service error.
+        expect(root.locator("#works-page:visible, #activity.visual-error:visible")).to_be_visible(timeout=930000)
+        assert root.locator("#works-page").is_visible(),root.locator("#activity").inner_text()
         cards=root.locator("[data-take-id]")
+        expect(root.locator("#show-current")).to_have_text(kind+"作品")
+        expect(cards).to_have_count(1)
+        root.locator("#show-all").click()
         expect(cards).to_have_count(count)
+        root.locator("#show-current").click()
+        expect(cards).to_have_count(1)
         card=cards.first
         expect(card).to_contain_text(kind)
         card.get_by_role("button",name="播放",exact=True).click()
@@ -70,10 +106,12 @@ def studio_check(page,url):
     root.get_by_role("button",name="填入录音原话").click()
     expect(root.locator("#clone-transcript")).to_have_value("大家好今天我们一起试试这款手机")
     root.locator("#choose-clone").click()
+    expect(root.locator("#section-scope")).to_be_hidden()
+    expect(root.locator("[data-take-id]")).to_have_count(4)
     root.locator("[data-take-id]").nth(2).get_by_role("button",name="用作参考音色").click()
     expect(root.locator("#clone-transcript")).to_have_value(original)
-    go("works")
-    root.locator("[data-take-id]").nth(1).get_by_role("button",name="更多").click()
+    root.locator("#open-works").click()
+    root.locator("[data-take-id]").get_by_role("button",name="更多").click()
     root.get_by_role("button",name="加载声音克隆设置").click()
     expect(root.locator("#clone-text")).to_have_value(line)
     go("design")
@@ -114,6 +152,7 @@ def check(page, url):
         script.remove(); return window.inlineRan === true;
     }""")
     expect(page.locator("#phoneFrame")).to_be_visible()
+    navigation_check(page,root)
     page.locator("#previewSettings summary").click()
     page.locator("[data-ratio='20']").click()
     expect(page.locator("[data-ratio='20']")).to_have_attribute("aria-pressed","true")
