@@ -37,8 +37,12 @@ body.app-window{margin:0;background:#131920}
 #phoneApp .voice-options button{flex:1;min-width:0}
 #phoneApp .voice-options.three,#phoneApp .voice-options.four{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 #phoneApp .voice-options.four{grid-template-columns:repeat(4,minmax(0,1fr))}
-#phoneApp #voice-options button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#phoneApp #voice-options button.long-name{grid-column:span 2;white-space:normal;overflow-wrap:anywhere}
+#phoneApp :is(#voice-options,#personal-options) button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#phoneApp :is(#voice-options,#personal-options) button.long-name{grid-column:span 2;white-space:normal;overflow-wrap:anywhere}
+#phoneApp #personal-options{grid-template-columns:repeat(2,minmax(0,1fr))}
+#phoneApp #personal-options button.long-name{grid-column:auto}
+#phoneApp #fire-reference .voice-title{margin-top:7px}
+#phoneApp #edit-reference{flex-shrink:0;font-size:.9rem}
 #phoneApp #voice-options p{grid-column:1/-1}
 #phoneApp #voice-dialog[open]:has(.voice-library-tools){display:flex;flex-direction:column;padding:12px 16px 16px}
 #phoneApp #voice-dialog .phone-dialog-heading{z-index:1;flex-shrink:0}
@@ -90,3 +94,47 @@ body.app-window{margin:0;background:#131920}
 #phoneApp .model-card .voice-title output{color:var(--green)}
 #phoneApp .voice-empty{margin-top:13px}
 #phoneApp .visual-error{color:#ffb9ab!important}
+
+/* Reference voice capture and clip editing share the phone's modal surface. */
+#phoneApp #voice-dialog[open]:has(.ref-fields){display:flex;flex-direction:column;padding:12px 16px 16px}
+#phoneApp #voice-dialog:has(:is(.ref-fields,.voice-library-tools)) .phone-dialog-heading{padding:2px 0 8px;top:-12px}
+#phoneApp #dialog-body:has(.ref-fields){display:flex;flex-direction:column;min-height:0;padding:0;gap:0}
+#phoneApp #dialog-status{overflow:auto;max-height:5.2em;flex-shrink:0}
+#phoneApp .ref-fields,#phoneApp .ref-work-list{min-height:84px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border) transparent}
+#phoneApp .ref-fields{padding:4px 3px 8px;display:flex;flex-direction:column}
+#phoneApp .ref-fields>*{flex-shrink:0}
+#phoneApp #dialog-body .ref-fields>label{gap:8px;font-weight:500}
+#phoneApp .ref-heading{display:flex;align-items:center;gap:6px;min-width:0;min-height:42px}
+#phoneApp .ref-fields>.ref-heading{margin-top:10px}
+#phoneApp .ref-heading strong,#phoneApp .ref-heading label{font-weight:500}
+#phoneApp .ref-text-title label{margin-right:auto}
+#phoneApp .ref-heading output{flex-shrink:0;margin-left:auto}
+#phoneApp .ref-heading span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+#phoneApp .ref-heading .ref-help{position:relative;min-width:36px;border-radius:50%;font-size:.9rem}
+#phoneApp .ref-heading .ref-help::after{content:"";position:absolute;inset:6px;border:1px solid #627691;border-radius:50%}
+#phoneApp .ref-fields .ref-heading+p{margin:0 0 10px}
+#phoneApp .ref-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+#phoneApp .ref-actions button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;min-height:72px;padding:8px 2px;font-size:.91rem;color:var(--text);background:#263546;border:1px solid #394c61;border-radius:12px}
+#phoneApp .ref-actions svg{width:23px;height:23px;stroke:var(--blue);fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+#phoneApp .ref-actions .ref-record svg{stroke:#ff9c79}
+#phoneApp .ref-actions .ref-works svg{stroke:var(--green)}
+#phoneApp .ref-actions button:active{background:#334961}
+#phoneApp .ref-tabs{display:flex;margin:7px 0 0;gap:16px;border-bottom:1px solid var(--border)}
+#phoneApp .ref-tabs button{padding:0 3px;background:none;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--muted);font-weight:500}
+#phoneApp .ref-tabs button[aria-pressed=true]{color:var(--green);border-bottom-color:currentColor}
+#phoneApp .ref-tabs span{margin-left:5px;font-size:.86rem;font-variant-numeric:tabular-nums}
+#phoneApp .voice-library-tools .voice-add{min-height:38px;font-size:.9rem}
+#phoneApp .voice-library-tools .voice-link{min-width:56px}
+#phoneApp .ref-models{min-height:44px}
+#phoneApp .ref-clip{border-radius:12px;border:1px solid #384a5d;background:var(--field);padding:0 10px 4px;margin-top:10px}
+#phoneApp .ref-clip .take-play{margin-top:0}
+#phoneApp .ref-clip .take-play button{color:var(--blue);border-color:#516885}
+#phoneApp .ref-clip .ref-heading{font-size:.88rem;min-height:36px}
+#phoneApp .ref-clip-tools{display:flex;justify-content:flex-end;gap:5px}
+#phoneApp .ref-clip-tools button,#phoneApp .ref-text-title button{min-width:44px;min-height:40px;font-size:.88rem;padding:2px}
+#phoneApp .ref-clip-tools button:nth-last-child(2){margin-left:auto}
+#phoneApp .ref-fields textarea{margin-top:0}
+#phoneApp .ref-fields>.voice-delete{align-self:flex-end;font-size:.88rem;min-height:44px}
+#phoneApp .ref-footer{display:grid;grid-template-columns:1fr 2fr;gap:10px;flex-shrink:0;padding-top:12px;border-top:1px solid var(--border)}
+#phoneApp .ref-time{display:flex;justify-content:center;align-items:center;gap:12px;font-size:2rem;padding:15px 0;color:var(--text);font-variant-numeric:tabular-nums}
+#phoneApp .ref-time::before{content:"";display:block;width:12px;height:12px;background:var(--primary);border-radius:50%}

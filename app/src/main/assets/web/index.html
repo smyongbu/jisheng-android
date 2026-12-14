@@ -6,6 +6,8 @@
 <link rel="stylesheet" href="/ui/phone-dialog.css">
 <link rel="stylesheet" href="/ui/app.css">
 <script defer src="/ui/phone-dialog.js"></script>
+<script defer src="/ui/voice-input.js"></script>
+<script defer src="/ui/reference.js"></script>
 <script defer src="/ui/app.js"></script>
 </head><body class="app-window">
 <!-- app-start -->
@@ -28,6 +30,11 @@
         <section class="voice-card">
           <div class="voice-title"><h2>整段音色</h2><button id="engine-link" type="button" aria-label="整段音色设置" aria-haspopup="dialog" aria-controls="voice-dialog">设置</button></div>
           <div id="voice-options" class="voice-options four" role="group" aria-label="内置音色"></div>
+          <div id="personal-options" class="voice-options four" role="group" aria-label="我的音色" hidden></div>
+          <div id="fire-reference" hidden>
+            <div class="voice-title"><p id="fire-summary"></p><button class="voice-link" id="edit-reference" type="button">编辑音色</button></div>
+            <div id="fire-player"></div>
+          </div>
           <div id="reference-controls" hidden>
             <p id="reference-label"></p>
             <div id="reference-player"></div>
@@ -36,7 +43,7 @@
             <textarea id="reference-text" maxlength="260" rows="2" placeholder="填写参考音频的原话"></textarea>
           </div>
         </section>
-        <section class="voice-card">
+        <section class="voice-card" id="rhythm-card">
           <h2 id="style-title">朗读节奏</h2>
           <div id="presets" class="voice-options three" role="group" aria-label="朗读预设"></div>
           <label id="style-label" hidden>语气描述<textarea id="style" maxlength="80" rows="2" placeholder="例如轻快、亲切"></textarea></label>
@@ -68,6 +75,7 @@
           <div class="voice-options">
             <button type="button" id="import-clone">导入 WAV</button>
             <button type="button" id="choose-clone">从作品选</button>
+            <button type="button" id="saved-clone" hidden>我的音色</button>
           </div>
           <div class="voice-title transcript-title">
             <label for="clone-transcript">录音原话</label>
@@ -108,6 +116,8 @@
     <p id="dialog-status" role="status" aria-live="polite" hidden></p>
   </dialog>
   <input id="browser-wave" type="file" accept=".wav,audio/wav" hidden>
+  <input id="voice-files" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac" multiple hidden>
+  <input id="voice-txt" type="file" accept=".txt,text/plain" hidden>
 </div>
 <!-- app-end -->
 </body></html>

@@ -115,6 +115,80 @@ def voice_library_check(page,root):
     print("新增音色、排序、编辑、重名检查、显隐、重载、按编号合成和删除通过")
 
 
+def reference_check(page,root,wav):
+    dialog=root.locator("#voice-dialog")
+    def tap(label,parent=dialog):
+        parent.get_by_role("button",name=label,exact=True).click()
+    def settings():
+        root.locator("#engine-link").click()
+    clips=dialog.locator(".ref-clip")
+    transcript=dialog.locator("#ref-editor-text")
+    settings()
+    tap("开始录音")
+    expect(dialog.locator(".ref-time")).to_have_text("00:02",timeout=20000)
+    tap("停止录音")
+    expect(clips).to_have_count(1)
+    tap("播放")
+    expect(dialog.get_by_role("button",name="暂停")).to_be_visible()
+    tap("暂停")
+    with page.expect_file_chooser() as choose:
+        tap("导入 TXT")
+    choose.value.set_files({"name":"录音.txt","mimeType":"text/plain","buffer":"录音原话".encode("gb18030")})
+    expect(transcript).to_have_value("录音原话")
+    tap("清除音频和文本")
+    expect(transcript).to_have_value("")
+    expect(clips).to_have_count(0)
+    tap("开始录音")
+    expect(dialog.locator(".ref-time")).to_be_visible()
+    tap("取消录音")
+    expect(transcript).to_be_visible()
+    expect(clips).to_have_count(0)
+    with page.expect_file_chooser() as choose:
+        tap("上传音频")
+    choose.value.set_files({"name":"原声.wav","mimeType":"audio/wav","buffer":wav})
+    expect(clips).to_have_count(1)
+    tap("自动转录")
+    expect(transcript).to_have_value(re.compile("手机"),timeout=90000)
+    tap("裁剪")
+    expect(dialog.locator("canvas")).to_be_visible()
+    assert page.evaluate("window.jishengCloseDialog()") is True
+    expect(transcript).to_have_value(re.compile("手机"))
+    tap("裁剪")
+    dialog.get_by_label("终点").fill("1100")
+    tap("应用裁剪")
+    expect(clips).to_contain_text("1.1 秒",timeout=60000)
+    tap("从作品选")
+    tap("选用",clips.nth(1))
+    expect(clips).to_have_count(2)
+    tap("上移",clips.nth(1))
+    expect(clips.first).to_contain_text("1. 原声.wav")
+    tap("合并试听")
+    expect(dialog.locator("#ref-mix-player button")).to_have_text("暂停",timeout=60000)
+    tap("暂停")
+    dialog.get_by_label("音色名称").fill("合并音色")
+    tap("保存音色")
+    expect(dialog.get_by_role("button",name="合并音色")).to_be_visible()
+    tap("关闭")
+    page.reload()
+    expect(root.locator("#personal-options button")).to_have_attribute("aria-pressed","true")
+    settings()
+    tap("编辑")
+    expect(clips).to_have_count(2)
+    tap("移除",clips.nth(1))
+    expect(clips).to_have_count(1)
+    tap("保存音色")
+    tap("隐藏")
+    expect(root.locator("#personal-options")).to_be_hidden()
+    tap("显示")
+    tap("合并音色")
+    tap("关闭")
+    root.locator('[data-page="clone"]').click()
+    tap("我的音色",root)
+    tap("合并音色")
+    expect(root.locator("#clone-transcript")).to_have_value(re.compile("手机"))
+    print("模拟录音、上传、导入 TXT、自动转录、片段裁剪排序和合并试听、保存回填通过")
+
+
 def studio_check(page,url):
     root=page.locator("#phoneApp")
     def go(name):
@@ -202,6 +276,7 @@ def check(page, url):
     page.goto(url)
     root = page.locator("#phoneFrame #phoneApp")
     expect(root).to_have_count(1)
+    expect(root.locator("#voice-options button")).to_have_count(4,timeout=20000)
     assert len(page.frames) == 1
     expect(root.locator("#script")).to_be_editable()
     expect(root.locator("#compose-page input[type=range]")).to_have_count(1)
@@ -283,6 +358,7 @@ def check(page, url):
     if "--studio" in sys.argv:
         studio_check(page,url)
     voice_library_check(page,root)
+    reference_check(page,root,page.request.get(url+"audio/"+take+".wav").body())
     assert not errors, errors
 
 
@@ -300,7 +376,8 @@ if __name__=="__main__":
                 except OSError: time.sleep(.25)
             else: raise SystemExit("测试服务未启动")
             with sync_playwright() as playwright:
-                browser=playwright.chromium.launch(headless=True,executable_path=os.environ.get("JISHENG_BROWSER"))
+                browser=playwright.chromium.launch(headless=True,executable_path=os.environ.get("JISHENG_BROWSER"),
+                    args=["--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"])
                 check(browser.new_page(viewport={"width":1210,"height":900}),url)
                 browser.close()
             print("统一手机框、同文档批注、CSP、合成、试听、分析、转录、裁剪、删除和设置回填通过。")

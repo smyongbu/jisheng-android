@@ -15,6 +15,13 @@
 
 「整段音色 → 设置」管理当前模型的音色。轻量中文默认显示四种音色，可从十二种内置音色中添加。隐藏保留名称与顺序，删除后可重新添加。构建前用 `python dev/prepare_voices.py 原版目录/voices.bin` 从 [sherpa-onnx 原版压缩包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2) 重建两组额外音色表。
 
+### 录制和保存个人音色
+
+1. 在「整段音色 → 设置」选择「上传音频」「开始录音」或「从作品选」。使用本人或已授权的人声。首次录音会请求麦克风权限，最长录制 60 秒，切到后台会停止录音。
+2. 可试听、裁剪、移除和调整顺序。每个音色最多使用 6 段录音，合计 1 至 12 秒。导入和裁剪的音频会单独保留在「作品」，清除编辑内容不会删除这些文件。
+3. 在「参考文本」填写原话，也可导入 TXT 或自动转录后校对。取一个名称，点「保存音色」。可在「我的音色」重新编辑、隐藏或删除。删除音色保留作品，若要删除正在使用的参考录音，请先移除关联音色。
+4. 选中个人音色后，手机优先使用已安装的 DotTTS MeanFlow。未安装时使用 FireRedTTS3，需填写参考文本，每次最多朗读 80 字。浏览器开发页使用本机 FireRedTTS3。个人音色也可从「声音克隆」直接选择。内置音色仍由轻量中文合成。
+
 ### 音色设计与声音克隆
 
 两个页面共用 [FireRedTTS3 Instruct](https://github.com/FireRedTeam/FireRedTTS3) 的 [Q8_0 文件](https://huggingface.co/audio-cpp/audio.cpp-gguf/blob/d10b30545a7488e023baf7e34833c26a431734d7/FireRedTTS3-Instruct-GGUF/fireredtts3-instruct-q8_0.gguf)，通过 [audio.cpp v0.9.8](https://github.com/0xShug0/audio.cpp/blob/v0.9.8/docs/models/fireredtts3.md) 在 CPU 上运行。手机只需导入这一个文件，模型不随 APK 分发。导入后可在飞行模式使用，无需连接电脑。建议导入前额外留出 4.5 GB 存储空间。

@@ -11,12 +11,72 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import java.io.File;
+import java.io.ByteArrayInputStream;
+import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.file.Files;
 import java.nio.charset.StandardCharsets;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34)
 public class SmokeTest {
+    @Test public void voiceImportStreamsMonoAndPreservesPcmWav() throws Exception {
+        File audio = File.createTempFile("voice-import",".wav");
+        try {
+            ByteBuffer pcm = ByteBuffer.allocate(8).order(ByteOrder.nativeOrder());
+            pcm.putShort((short)32767).putShort((short)1).putShort((short)-32768).putShort((short)0);
+            ByteBuffer block = ByteBuffer.allocate(2).order(ByteOrder.LITTLE_ENDIAN);
+            try (RandomAccessFile out = new RandomAccessFile(audio,"rw")) {
+                out.seek(44);
+                pcm.flip();
+                VoiceImport.writeMono(out,pcm,block,2,24000);
+                Wave.writeHeader(out,1,24000);
+                out.seek(44 + 24000*120*2);
+                pcm.rewind();
+                assertThrows(java.io.IOException.class,()->VoiceImport.writeMono(out,pcm,block,2,24000));
+            }
+            byte[] original = Files.readAllBytes(audio.toPath());
+            assertEquals(1,VoiceImport.prepare(audio));
+            assertArrayEquals(original,Files.readAllBytes(audio.toPath()));
+            assertArrayEquals(new float[]{.5f,-.5f},Wave.readMono(audio,24000,1),.0001f);
+        } finally { Files.deleteIfExists(audio.toPath()); }
+    }
+
+    @Test public void textImportChecksEncodingAndLength() throws Exception {
+        for (String encoding : new String[]{"UTF-8","UTF-16","GB18030"}) {
+            byte[] file = "你好。\r\n第二段。".getBytes(encoding);
+            assertEquals("你好。\n第二段。",MainActivity.readTranscript(new ByteArrayInputStream(file)));
+        }
+        assertEquals("原话",MainActivity.readTranscript(new ByteArrayInputStream(
+                "\uFEFF原话".getBytes(StandardCharsets.UTF_8))));
+        for (byte[] invalid : new byte[][]{new byte[65537],new byte[0],{0,1},"x".repeat(261).getBytes(StandardCharsets.UTF_8)}) {
+            assertThrows(java.io.IOException.class,()->MainActivity.readTranscript(new ByteArrayInputStream(invalid)));
+        }
+    }
+
+    @Test public void microphonePcmAndJoinedClipsKeepOrder() throws Exception {
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            short[] pcm = new short[16000];
+            assertThrows(java.io.IOException.class,()->VoiceRecorder.save(activity,pcm,pcm.length,16000));
+            java.util.Arrays.fill(pcm,(short)8192);
+            String a = VoiceRecorder.save(activity,pcm,8000,16000).getString("id");
+            java.util.Arrays.fill(pcm,(short)-16384);
+            String b = VoiceRecorder.save(activity,pcm,12000,24000).getString("id");
+            String id = activity.joinReference(new JSONArray().put(b).put(a)).getString("id");
+            File output = Library.file(activity,id,".wav");
+            assertEquals(1000,Wave.duration(output));
+            float[] samples = Wave.readMono(output,24000,12);
+            assertEquals(24000,samples.length);
+            assertEquals(-.5f,samples[11999],.0001f);
+            assertEquals(.25f,samples[12000],.0001f);
+            assertThrows(java.io.IOException.class,()->activity.joinReference(new JSONArray().put(a)));
+            assertThrows(java.io.IOException.class,()->activity.joinReference(new JSONArray().put(a).put("../bad")));
+        }
+    }
+
     @Test public void voiceSettingsPreserveOrderAndSource() throws Exception {
         JSONArray lite = new JSONArray()
                 .put(new JSONObject().put("id",11).put("name","讲解").put("hidden",false))
@@ -25,6 +85,12 @@ public class SmokeTest {
                 .put("transcript","今天好。").put("hidden",false));
         JSONObject data = new JSONObject().put("lite",lite).put("dots",dots);
         JSONObject saved = MainActivity.validateVoices(data);
+        dots.getJSONObject(0).put("clips",new JSONArray().put("first").put("second"));
+        JSONObject edited = MainActivity.validateVoices(data);
+        assertEquals("second",edited.getJSONArray("dots").getJSONObject(0).getJSONArray("clips").getString(1));
+        dots.getJSONObject(0).getJSONArray("clips").put("bad/path");
+        assertThrows(java.io.IOException.class,()->MainActivity.validateVoices(data));
+        dots.getJSONObject(0).remove("clips");
         assertEquals(11,saved.getJSONArray("lite").getJSONObject(0).getInt("id"));
         assertTrue(saved.getJSONArray("lite").getJSONObject(1).getBoolean("hidden"));
         assertEquals("今天好。",saved.getJSONArray("dots").getJSONObject(0).getString("transcript"));

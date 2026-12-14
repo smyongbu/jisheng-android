@@ -56,7 +56,7 @@ try {
                 if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $models[$name]) {throw "模型校验失败 $name"}
             } finally { $stream.Dispose() }
         }
-        foreach ($file in 'index.html','app.js','app.css','phone-dialog.js','phone-dialog.css','ui.ttf') {
+        foreach ($file in 'index.html','app.js','reference.js','voice-input.js','app.css','phone-dialog.js','phone-dialog.css','ui.ttf') {
             $source=(Get-FileHash "app/src/main/assets/web/$file").Hash
             $stream=$bundle.GetEntry("assets/web/$file").Open()
             try {

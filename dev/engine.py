@@ -29,6 +29,27 @@ def save_pcm(filename, pcm, rate):
         sound.writeframes(pcm.astype("<i2", copy=False).tobytes())
 
 
+def join_reference(output, sources):
+    # Match Android Wave.readMono: interpolate up, average sample areas down.
+    target = 24000
+    clips = []
+    for source in sources:
+        pcm, rate = read_pcm(source)
+        mono = pcm.mean(axis=1)
+        count = max(1, len(mono)*target//rate)
+        if rate > target:
+            edges = np.arange(count+1)*rate/target
+            integral = np.concatenate(([0.0], np.cumsum(mono)))
+            mono = np.diff(np.interp(edges,np.arange(len(integral)),integral))*target/rate
+        elif rate < target:
+            mono = np.interp(np.arange(count)*rate/target,np.arange(len(mono)),mono)
+        clips.append(mono)
+    samples = np.floor(np.concatenate(clips)+0.5).clip(-32768,32767)
+    if not target <= len(samples) <= 12*target:
+        raise ValueError("合并后的参考音频需为 1 至 12 秒")
+    save_pcm(output,samples[:,None],target)
+
+
 def script_segments(script):
     for line in script.splitlines():
         for part in re.split(r"(?<=[。！？!?；;])", line):
@@ -133,6 +154,9 @@ if __name__ == "__main__":
             result = {}
         elif command == "asr":
             result = {"text":transcribe(path)}
+        elif command == "joinReference":
+            join_reference(path,sys.argv[3:])
+            result = {}
         else:
             result = metrics(path,command)
         print(json.dumps({"result":result},ensure_ascii=False))

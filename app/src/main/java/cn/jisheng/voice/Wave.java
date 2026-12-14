@@ -91,6 +91,19 @@ public final class Wave {
 
     private interface Writer { void run(RandomAccessFile dest) throws IOException; }
 
+    static void writeHeader(RandomAccessFile out,int channels,int rate) throws IOException {
+        checkRate(rate);
+        long bytes = out.length() - 44;
+        if (bytes <= 0 || bytes > MAX_DATA) throw new IOException("WAV 输出长度无效");
+        ByteBuffer hdr = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
+        hdr.putInt(0x46464952).putInt((int) (36 + bytes)).putInt(0x45564157); // RIFF ... WAVE
+        hdr.putInt(0x20746d66).putInt(16).putShort((short) 1).putShort((short) channels);
+        hdr.putInt(rate).putInt(rate * channels * 2).putShort((short) (channels * 2)).putShort((short) 16);
+        hdr.putInt(0x61746164).putInt((int) bytes);
+        out.seek(0);
+        out.write(hdr.array());
+    }
+
     // Only publish complete WAVs. Cancellation and errors leave an existing result intact.
     private static void save(File output, int channels, int rate, Writer writer) throws IOException {
         checkRate(rate);
@@ -99,15 +112,7 @@ public final class Wave {
             try (RandomAccessFile out = new RandomAccessFile(tmp, "rw")) {
                 out.seek(44);
                 writer.run(out);
-                long bytes = out.length() - 44;
-                if (bytes <= 0 || bytes > MAX_DATA) throw new IOException("WAV 输出长度无效");
-                ByteBuffer hdr = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
-                hdr.putInt(0x46464952).putInt((int) (36 + bytes)).putInt(0x45564157); // RIFF ... WAVE
-                hdr.putInt(0x20746d66).putInt(16).putShort((short) 1).putShort((short) channels);
-                hdr.putInt(rate).putInt(rate * channels * 2).putShort((short) (channels * 2)).putShort((short) 16);
-                hdr.putInt(0x61746164).putInt((int) bytes);
-                out.seek(0);
-                out.write(hdr.array());
+                writeHeader(out,channels,rate);
             }
             Files.move(tmp.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING);
         } finally {

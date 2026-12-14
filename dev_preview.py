@@ -37,16 +37,23 @@ def fire_ready():
     return FIRE_CLI.is_file() and FIRE_WEIGHTS.is_file() and FIRE_WEIGHTS.stat().st_size == 4_149_194_336
 
 
+def checked_text(value, limit):
+    if not isinstance(value,str) or "\0" in value or len(value.encode("utf-16-le"))//2 > limit:
+        raise ValueError("输入文字超过限制或含无效字符")
+    return value
+
+
 def studio_settings(kind, data, render=False):
     if not isinstance(data,dict):
         raise ValueError("无效的声音设置")
     meta = {"kind":kind,"name":STUDIO[kind]}
     fields = {"description":180} if kind=="design" else {"refId":100,"transcript":260}
     for key, size in {"text":80, **fields}.items():
-        value = data.get(key,"")
-        if not isinstance(value,str) or "\0" in value or len(value.encode("utf-16-le"))//2 > size:
-            raise ValueError("输入文字超过限制或含无效字符")
-        meta[key] = value
+        meta[key] = checked_text(data.get(key,""),size)
+    if render and kind=="clone":
+        label = checked_text(data.get("voiceName",""),20).strip()
+        if label:
+            meta.update(name=label,fireVoice=True)
     if render:
         if not any(c.isalnum() for c in meta["text"]):
             raise ValueError("请填写要朗读的台词")
@@ -84,16 +91,16 @@ def read_json(path):
 def validated_draft(data):
     draft = {}
     for key, size in (("text",1500),("style",80),("refId",100),("transcript",260)):
-        value = data.get(key,"")
-        if not isinstance(value,str) or len(value.encode("utf-16-le"))//2 > size or "\0" in value:
-            raise ValueError("输入文字超过限制或含无效字符")
-        draft[key] = value
+        draft[key] = checked_text(data.get(key,""),size)
     for key,default,lo,hi in (("voice",0,0,len(VOICES)-1),("speed",100,80,130),("pause",160,0,800),("preset",0,-1,5)):
         value = data.get(key,default)
         if type(value) is not int or not lo <= value <= hi:
             raise ValueError("配音设置超出范围")
         draft[key] = value
     draft["dots"] = False
+    draft["fireVoice"] = data.get("fireVoice",False)
+    if not isinstance(draft["fireVoice"],bool):
+        raise ValueError("参考音色设置无效")
     for kind in STUDIO:
         if kind in data:
             draft[kind]=studio_settings(kind,data[kind])
@@ -136,6 +143,46 @@ class Workspace:
         if not path.is_file() or not self.path(id,".json").is_file():
             raise ValueError("作品不存在")
         return path
+
+    def voice_library(self, payload):
+        library = {}
+        for group in ("lite","dots"):
+            # Older development pages only send the built-in voice list.
+            if group=="dots" and group not in payload:
+                library[group] = read_json(self.data/"voices.json").get(group,[])
+                continue
+            rows = payload.get(group)
+            if not isinstance(rows,list) or (group=="lite" and len(rows)>len(VOICES)):
+                raise ValueError("音色列表无效")
+            ids, names = set(), set()
+            library[group] = []
+            for row in rows:
+                if not isinstance(row,dict) or not isinstance(row.get("hidden"),bool):
+                    raise ValueError("音色显示设置无效")
+                name = checked_text(row.get("name"),20).strip()
+                key = row.get("id")
+                item = {"name":name,"id":key,"hidden":row["hidden"]}
+                if group=="lite":
+                    if type(key) is not int or key not in range(len(VOICES)):
+                        raise ValueError("音色编号无效")
+                else:
+                    if not 1000 <= wav_duration(self.take(key),True) <= 12000:
+                        raise ValueError("参考音频请保留 1 至 12 秒")
+                    item["transcript"] = checked_text(row.get("transcript",""),260)
+                    if "clips" in row:
+                        clips = row["clips"]
+                        if not isinstance(clips,list) or not 1 <= len(clips) <= 6:
+                            raise ValueError("参考音频最多 6 段")
+                        for clip in clips:
+                            # The merged WAV is authoritative if a source was later deleted.
+                            self.path(clip,".wav")
+                        item["clips"] = clips
+                if not name or key in ids or name in names:
+                    raise ValueError("音色重复或名称为空")
+                ids.add(key)
+                names.add(name)
+                library[group].append(item)
+        return library
 
     def commit(self, file, meta):
         id = new_id()
@@ -184,6 +231,12 @@ class Workspace:
             raise ValueError(data["error"])
         return data["result"]
 
+    def edit_audio(self, action, *args):
+        result = subprocess.run(self.worker_command(action,*args),
+            capture_output=True,encoding="utf-8",env=self.environment,timeout=60,
+            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+        return self.worker_result(result.stdout)
+
     def launch(self, kind, data):
         self.ensure_idle()
         if kind not in STUDIO and not self.engine:
@@ -192,6 +245,8 @@ class Workspace:
             if data.get("dots"):
                 raise ValueError("DotTTS 请在手机上运行")
             meta = validated_draft(data)
+            if meta["fireVoice"]:
+                raise ValueError("请使用 FireRedTTS3 合成参考音色")
             if not re.search(r"\w",meta["text"]):
                 raise ValueError("请先输入台词")
             names = read_json(self.data/"voices.json").get("lite", [])
@@ -289,18 +344,7 @@ class Workspace:
             if action=="state":
                 return self.state()
             if action=="voiceLibrary":
-                items = payload.get("lite")
-                if not isinstance(items, list) or len(items) > len(VOICES):
-                    raise ValueError("音色列表无效")
-                seen = set()
-                for item in items:
-                    if not isinstance(item, dict) or type(item.get("id")) is not int or item["id"] not in range(len(VOICES)):
-                        raise ValueError("音色编号无效")
-                    name = item.get("name")
-                    if item["id"] in seen or not isinstance(name, str) or not 1 <= len(name.strip()) <= 20 or type(item.get("hidden")) is not bool:
-                        raise ValueError("音色名称或显示设置无效")
-                    seen.add(item["id"])
-                save_json(self.data/"voices.json", {"lite":items})
+                save_json(self.data/"voices.json",self.voice_library(payload))
                 return {}
             if action=="draft":
                 save_json(self.data/"draft.json",validated_draft(payload))
@@ -319,23 +363,38 @@ class Workspace:
                 if self.process is not None and self.process.poll() is None:
                     self.process.kill()
                 return {}
-            if action in ("delete","trim"):
+            if action in ("delete","trim","joinReference"):
                 self.ensure_idle()
             if action=="delete":
+                for row in read_json(self.data/"voices.json").get("dots",[]):
+                    if row["id"]==payload["id"]:
+                        raise ValueError(f"音色「{row['name']}」正在使用这段录音，请先在整段音色设置中移除该音色")
                 self.take(payload["id"]).unlink()
                 self.path(payload["id"],".json").unlink()
                 return {}
-            if action in ("peaks","analyze","trim"):
-                file=self.take(payload["id"])
+            if action=="joinReference":
+                ids = payload.get("ids")
+                if not isinstance(ids,list) or not 2 <= len(ids) <= 6:
+                    raise ValueError("请选择 2 至 6 段录音")
+                files = [self.take(key) for key in ids]
+                if not 1000 <= sum(wav_duration(path,True) for path in files) <= 12000:
+                    raise ValueError("录音合计需为 1 至 12 秒，请先调整片段")
                 with tempfile.TemporaryDirectory(dir=self.data) as directory:
-                    out=Path(directory)/"trim.wav"
-                    result=subprocess.run(self.worker_command(action,file,out,payload.get("start",0),payload.get("end",0)),
-                        capture_output=True,encoding="utf-8",env=self.environment,timeout=60,
-                        creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-                    value=self.worker_result(result.stdout)
-                    if action=="trim":
-                        self.commit(out,{"name":"裁剪片段","text":"裁剪 · "+read_json(file.with_suffix(".json")).get("text","")})
-                    return value
+                    out = Path(directory)/"merged.wav"
+                    self.edit_audio(action,out,*files)
+                    if not 1000 <= wav_duration(out,True) <= 12000:
+                        raise ValueError("合并后的参考音频需为 1 至 12 秒")
+                    meta = self.commit(out,{"name":"合并录音","text":f"参考音频 · {len(files)} 段"})
+                    return {"id":meta["id"]}
+            if action=="trim":
+                file = self.take(payload["id"])
+                with tempfile.TemporaryDirectory(dir=self.data) as directory:
+                    out = Path(directory)/"trim.wav"
+                    self.edit_audio(action,file,out,payload["start"],payload["end"])
+                    meta = self.commit(out,{"name":"裁剪片段","text":"裁剪 · "+read_json(file.with_suffix(".json")).get("text","")})
+                    return {"id":meta["id"]}
+            if action in ("peaks","analyze"):
+                return self.edit_audio(action,self.take(payload["id"]))
         raise ValueError("不支持此操作")
 
 
@@ -436,7 +495,7 @@ class Preview(BaseHTTPRequestHandler):
         action=path.removeprefix("/api/")
         try:
             length=int(self.headers.get("Content-Length","0"))
-            limit=MAX_WAVE if action=="upload" else 20000
+            limit={"upload":MAX_WAVE,"voiceLibrary":60000}.get(action,20000)
             if not 0 < length <= limit:
                 raise ValueError("请求或 WAV 大小超出限制")
             if action=="upload":
@@ -484,7 +543,7 @@ def main():
     args=parser.parse_args()
     if args.check:
         assert page_html().count('id="phoneApp"')==1
-        for name in ("app.js","app.css","phone-dialog.js","phone-dialog.css","ui.ttf"):
+        for name in ("app.js","app.css","reference.js","voice-input.js","phone-dialog.js","phone-dialog.css","ui.ttf"):
             assert (UI/name).is_file(), name
         print("正式 WebView 资源和统一手机框入口检查通过")
         return
