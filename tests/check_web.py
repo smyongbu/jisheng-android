@@ -59,6 +59,62 @@ def navigation_check(page,root):
     print("三个主入口、各页作品与模型、筛选、返回通过")
 
 
+def voice_library_check(page,root):
+    dialog = root.locator("#voice-dialog")
+    options = root.locator("#voice-options button")
+    def tap(name,voice=None):
+        parent = dialog.get_by_role("group",name=voice,exact=True) if voice else dialog
+        parent.get_by_role("button",name=name,exact=True).click()
+    root.locator("#engine-link").click()
+    tap("添加音色")
+    dialog.get_by_label("基础音色").select_option(label="男声 5")
+    dialog.get_by_label("音色名称").fill("测试讲解")
+    tap("保存")
+    expect(options.last).to_have_text("测试讲解")
+    expect(options.last).to_have_attribute("aria-pressed","true")
+    tap("排序")
+    tap("上移","测试讲解")
+    expect(options.nth(3)).to_have_text("测试讲解")
+    tap("完成排序")
+    tap("编辑","测试讲解")
+    dialog.get_by_label("基础音色").select_option(label="男声 6")
+    dialog.get_by_label("音色名称").fill("女声 2")
+    tap("保存")
+    expect(dialog.locator("#dialog-status")).to_contain_text("同名")
+    dialog.get_by_label("音色名称").fill("新品讲解")
+    tap("保存")
+    expect(options.nth(3)).to_have_text("新品讲解")
+    expect(root.locator("#activity")).not_to_contain_text("同名")
+    tap("隐藏","女声 1")
+    expect(options).to_have_text(["女声 2","男声 1","新品讲解","男声 2"])
+    tap("关闭")
+    page.reload()
+    expect(options).to_have_text(["女声 2","男声 1","新品讲解","男声 2"])
+    expect(options.nth(2)).to_have_attribute("aria-pressed","true")
+    root.locator("#engine-link").click()
+    tap("显示","女声 1")
+    expect(options.first).to_have_text("女声 1")
+    tap("关闭")
+    root.locator("#script").fill("今天我们一起试试这款手机。")
+    with page.expect_request(lambda request: request.url.endswith("/api/start")) as pending:
+        root.locator("#generate").click()
+    assert pending.value.post_data_json["data"]["voice"]==11
+    expect(root.locator("[data-take-id]").first).to_contain_text("新品讲解",timeout=120000)
+    root.locator("#section-back").click()
+    root.locator("#engine-link").click()
+    tap("删除","新品讲解")
+    tap("取消")
+    expect(options).to_have_count(5)
+    tap("删除","新品讲解")
+    tap("确认删除")
+    expect(options).to_have_count(4)
+    expect(options.first).to_have_attribute("aria-pressed","true")
+    tap("关闭")
+    page.reload()
+    expect(options).to_have_text(["女声 1","女声 2","男声 1","男声 2"])
+    print("新增音色、排序、编辑、重名检查、显隐、重载、按编号合成和删除通过")
+
+
 def studio_check(page,url):
     root=page.locator("#phoneApp")
     def go(name):
@@ -226,6 +282,7 @@ def check(page, url):
     assert page.request.get(url+"ui/unknown.js").status==404
     if "--studio" in sys.argv:
         studio_check(page,url)
+    voice_library_check(page,root)
     assert not errors, errors
 
 

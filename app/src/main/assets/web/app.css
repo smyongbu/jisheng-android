@@ -37,6 +37,26 @@ body.app-window{margin:0;background:#131920}
 #phoneApp .voice-options button{flex:1;min-width:0}
 #phoneApp .voice-options.three,#phoneApp .voice-options.four{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 #phoneApp .voice-options.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+#phoneApp #voice-options button{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#phoneApp #voice-options button.long-name{grid-column:span 2;white-space:normal;overflow-wrap:anywhere}
+#phoneApp #voice-options p{grid-column:1/-1}
+#phoneApp #voice-dialog[open]:has(.voice-library-tools){display:flex;flex-direction:column;padding:12px 16px 16px}
+#phoneApp #voice-dialog .phone-dialog-heading{z-index:1;flex-shrink:0}
+#phoneApp #dialog-body:has(.voice-library-tools){display:flex;flex-direction:column;min-height:0;padding:4px 0 0}
+#phoneApp #dialog-body:has(.voice-library-tools)>:not(.voice-library-list){flex-shrink:0}
+#phoneApp .voice-library-tools,#phoneApp .voice-library-row{display:flex;align-items:center;gap:4px;min-width:0}
+#phoneApp .voice-library-tools span{flex:1;color:var(--muted);font-size:.9rem}
+#phoneApp .voice-library-tools button{padding-inline:10px}
+#phoneApp .voice-add{color:var(--blue);border-color:#60769a}
+#phoneApp .voice-library-list{overflow:auto;min-height:64px;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:var(--border) transparent;margin:2px 0 8px}
+#phoneApp .voice-library-row{padding:8px 0;border-top:1px solid var(--border)}
+#phoneApp .voice-library-row:last-child{border-bottom:1px solid var(--border)}
+#phoneApp .voice-library-row .voice-name{flex:1;min-width:0;overflow-wrap:anywhere;text-align:start;padding-inline:10px}
+#phoneApp .voice-library-row .voice-name[aria-disabled=true]{opacity:1;cursor:default}
+#phoneApp .voice-library-row .voice-link{min-height:44px;min-width:44px;padding:3px}
+#phoneApp .voice-delete{color:#ffb9ab}
+#phoneApp #dialog-body :is(input[type=text],select){font:inherit;min-height:44px;min-width:0;width:100%;padding:8px;border-radius:10px;background:var(--field);color:var(--text);border:1px solid var(--border)}
+#phoneApp #dialog-body label{min-width:0}
 #phoneApp .voice-slider{display:grid;grid-template-columns:2.8rem minmax(0,1fr) 4.5rem;gap:6px;align-items:center;min-height:42px;color:var(--muted)}
 #phoneApp .voice-slider output{text-align:end;color:var(--blue);font-variant-numeric:tabular-nums}
 #phoneApp input[type=range]{width:100%;margin:0;accent-color:var(--blue);min-height:30px}

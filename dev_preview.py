@@ -24,7 +24,7 @@ STATIC = {
     ".css": "text/css; charset=utf-8",
     ".ttf": "font/ttf",
 }
-VOICES = ["女声 1", "女声 2", "男声 1", "男声 2"]
+VOICES = [f"{gender}声 {n}" for first in (1, 3, 5) for gender in ("女", "男") for n in (first, first + 1)]
 MAX_WAVE = 100_000_000
 LOG = logging.getLogger("jisheng.preview")
 FIRE_CLI = ROOT.parents[1] / "创作工坊/TTS模型/运行环境/audio.cpp-v0.9.8-cpu/audiocpp_cli.exe"
@@ -88,7 +88,7 @@ def validated_draft(data):
         if not isinstance(value,str) or len(value.encode("utf-16-le"))//2 > size or "\0" in value:
             raise ValueError("输入文字超过限制或含无效字符")
         draft[key] = value
-    for key,default,lo,hi in (("voice",0,0,3),("speed",100,80,130),("pause",160,0,800),("preset",0,-1,5)):
+    for key,default,lo,hi in (("voice",0,0,len(VOICES)-1),("speed",100,80,130),("pause",160,0,800),("preset",0,-1,5)):
         value = data.get(key,default)
         if type(value) is not int or not lo <= value <= hi:
             raise ValueError("配音设置超出范围")
@@ -154,6 +154,7 @@ class Workspace:
                  if file.with_suffix(".wav").is_file()]
         return {"takes":takes,"draft":read_json(self.data/"draft.json"),"job":
                 self.job.get("id","") if self.job.get("state") == "busy" else "",
+                "voiceLibrary":read_json(self.data/"voices.json"),"speakers":VOICES,
                 "models":[{"name":name,"installed":False,"deviceOnly":True}
                           for name in ("DotTTS MeanFlow","DotTTS Edit")] +
                          [{"name":"FireRedTTS3 Instruct","installed":fire_ready()}],"engine":self.engine}
@@ -193,7 +194,8 @@ class Workspace:
             meta = validated_draft(data)
             if not re.search(r"\w",meta["text"]):
                 raise ValueError("请先输入台词")
-            meta["name"] = VOICES[meta["voice"]]
+            names = read_json(self.data/"voices.json").get("lite", [])
+            meta["name"] = next((v["name"] for v in names if v["id"] == meta["voice"]), VOICES[meta["voice"]])
         elif kind in STUDIO:
             meta=studio_settings(kind,data,True)
             if kind=="clone" and not 1000<=wav_duration(self.take(meta["refId"]),True)<=12000:
@@ -286,6 +288,20 @@ class Workspace:
         with self.lock:
             if action=="state":
                 return self.state()
+            if action=="voiceLibrary":
+                items = payload.get("lite")
+                if not isinstance(items, list) or len(items) > len(VOICES):
+                    raise ValueError("音色列表无效")
+                seen = set()
+                for item in items:
+                    if not isinstance(item, dict) or type(item.get("id")) is not int or item["id"] not in range(len(VOICES)):
+                        raise ValueError("音色编号无效")
+                    name = item.get("name")
+                    if item["id"] in seen or not isinstance(name, str) or not 1 <= len(name.strip()) <= 20 or type(item.get("hidden")) is not bool:
+                        raise ValueError("音色名称或显示设置无效")
+                    seen.add(item["id"])
+                save_json(self.data/"voices.json", {"lite":items})
+                return {}
             if action=="draft":
                 save_json(self.data/"draft.json",validated_draft(payload))
                 return {}

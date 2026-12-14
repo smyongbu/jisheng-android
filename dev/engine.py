@@ -47,8 +47,10 @@ def script_segments(script):
 
 def synthesize(settings, output):
     model = Path("lite")
+    bank, speaker = divmod(settings["voice"], 4)
+    voices = "voices.bin" if bank == 0 else f"voices-{bank}.bin"
     kokoro = sherpa.OfflineTtsKokoroModelConfig(
-        model=str(model / "model.int8.onnx"), voices=str(model / "voices.bin"),
+        model=str(model / "model.int8.onnx"), voices=str(model / voices),
         tokens=str(model / "tokens.txt"),
         lexicon=",".join(str(model / f"lexicon-{lang}.txt") for lang in ("zh", "us-en")),
     )
@@ -66,7 +68,7 @@ def synthesize(settings, output):
         sound.setparams((1, 2, tts.sample_rate, 0, "NONE", "not compressed"))
         for index, line in enumerate(lines):
             print(f"正在配音  {index + 1} / {len(lines)}", file=sys.stderr, flush=True)
-            result = tts.generate(line, sid=settings["voice"], speed=settings["speed"] / 100)
+            result = tts.generate(line, sid=speaker, speed=settings["speed"] / 100)
             values = np.asarray(result.samples)
             if not len(values) or not np.isfinite(values).all():
                 raise ValueError("模型未返回有效音频")

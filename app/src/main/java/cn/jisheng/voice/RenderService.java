@@ -166,10 +166,10 @@ public final class RenderService extends Service {
         Models.check(this,dots);
         if(!dots) {
             step("正在载入轻量中文模型");
-            try(LiteEngine lite=new LiteEngine(this)) {
+            try(LiteEngine lite=new LiteEngine(this,m.getInt("voice"))) {
                 for(int i=0;i<lines.size();i++) {
                     step("正在配音  "+(i+1)+" / "+lines.size());
-                    lite.generate(lines.get(i),m.getInt("voice"),speed/100f,parts.get(i));
+                    lite.generate(lines.get(i),speed/100f,parts.get(i));
                 }
             }
         } else {

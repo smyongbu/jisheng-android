@@ -258,7 +258,12 @@ public final class MainActivity extends Activity {
                         modelList.put(new JSONObject().put("name",Models.NAMES[i]).put("installed",Models.installed(this,i)));
                 }
                 return new JSONObject().put("models",modelList).put("takes",new JSONArray(Library.takes(this)))
+                        .put("speakers",new JSONArray(Arrays.asList(LiteEngine.VOICES)))
+                        .put("voiceLibrary",Library.read(voiceFile()))
                         .put("draft",Library.read(draftFile())).put("job",activeJob).put("engine",true);
+            case "voiceLibrary":
+                Library.save(voiceFile(),validateVoices(data));
+                return new JSONObject();
             case "draft":
                 JSONObject normalized = normalize(data);
                 for (String key : new String[]{"design","clone"}) {
@@ -296,9 +301,37 @@ public final class MainActivity extends Activity {
     }
 
     private File draftFile() { return new File(getFilesDir(),"draft.json"); }
+    private File voiceFile() { return new File(getFilesDir(),"voices.json"); }
+
+    static JSONObject validateVoices(JSONObject data) throws Exception {
+        JSONObject library = new JSONObject();
+        for (String key : new String[]{"lite","dots"}) {
+            JSONArray rows = data.getJSONArray(key);
+            Set<Object> seen = new HashSet<>();
+            JSONArray result = new JSONArray();
+            for (int i=0; i<rows.length(); i++) {
+                JSONObject row = rows.getJSONObject(i);
+                JSONObject item = new JSONObject();
+                Object id;
+                if ("lite".equals(key)) {
+                    id = bounded(row.getInt("id"),0,LiteEngine.VOICES.length-1);
+                } else {
+                    String ref = row.getString("id");
+                    if (!ref.matches("[A-Za-z0-9_-]{1,100}")) throw new IOException("参考音频编号无效");
+                    id = ref;
+                    item.put("transcript",limit(row.optString("transcript"),260));
+                }
+                String name = limit(row.getString("name").trim(),20);
+                if (!seen.add(id) || name.isEmpty()) throw new IOException("音色重复或名称为空");
+                result.put(item.put("id",id).put("name",name).put("hidden",row.getBoolean("hidden")));
+            }
+            library.put(key,result);
+        }
+        return library;
+    }
     private static JSONObject normalize(JSONObject data) throws Exception {
         return new JSONObject().put("text",limit(data.optString("text"),1500))
-                .put("voice",bounded(data.optInt("voice",0),0,3))
+                .put("voice",bounded(data.optInt("voice",0),0,LiteEngine.VOICES.length-1))
                 .put("speed",bounded(data.optInt("speed",100),80,130))
                 .put("pause",bounded(data.optInt("pause",160),0,800))
                 .put("preset",bounded(data.optInt("preset",0),-1,Script.PRESETS.length-1))
@@ -374,8 +407,9 @@ public final class MainActivity extends Activity {
                     throw new IOException("请先导入 DotTTS Edit");
                 if (reference) take(refId);
             }
-            meta.put("reference",reference).put("name",dots?(reference?"参考音色":"模型默认") :
-                    LiteEngine.VOICES[meta.getInt("voice")]);
+            String name = limit(input.optString("voiceName").trim(),20);
+            if (name.isEmpty()) name = dots ? (reference?"参考音色":"模型默认") : LiteEngine.VOICES[meta.getInt("voice")];
+            meta.put("reference",reference).put("name",name);
         } else throw new IOException("无效任务");
         job = Library.newId();
         prefs.edit().putString("job",job).putLong("submitted",System.currentTimeMillis()).apply();

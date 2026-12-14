@@ -39,6 +39,8 @@ try {
     }
     $models=@{
         'assets/lite/model.int8.onnx'='2945b8da9bd8af4ed22e6b1af4ea27f57c4ccc8791a817579afe295259576283'
+        'assets/lite/voices-1.bin'='2686e773d5f1a40f7d58b2e3752b1c2dfd14a7170d1c0b192491f9d8aa6bfe18'
+        'assets/lite/voices-2.bin'='bca67a0d1e06e11ed437afbfa5ee11c4b1e6cbd6042f8ac865e1935471f763d8'
         'assets/asr/model.int8.onnx'='68c9c943840f7d9cf3e8a4970ba50f404feb5277f611fa82b7e72267786fa84a'
     }
     $bundle=[IO.Compression.ZipFile]::OpenRead((Get-Item $apk).FullName)

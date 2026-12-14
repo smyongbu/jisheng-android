@@ -11,7 +11,9 @@
 
 ## 手机内存与可选模型
 
-默认使用 [Kokoro 中文版](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) 与 [Zipformer Small CTC](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01)，模型和配套文件分别约 125 MB、26 MB。采用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.1)。只运行一个模型任务。
+默认使用 [Kokoro 中文版](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) 与 [Zipformer Small CTC](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01)，模型和配套文件分别约 129 MB、26 MB。采用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.1)。只运行一个模型任务。
+
+「整段音色 → 设置」管理当前模型的音色。轻量中文默认显示四种音色，可从十二种内置音色中添加。隐藏保留名称与顺序，删除后可重新添加。构建前用 `python dev/prepare_voices.py 原版目录/voices.bin` 从 [sherpa-onnx 原版压缩包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2) 重建两组额外音色表。
 
 ### 音色设计与声音克隆
 

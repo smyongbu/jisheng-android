@@ -4,6 +4,7 @@ import android.net.Uri;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -16,6 +17,21 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34)
 public class SmokeTest {
+    @Test public void voiceSettingsPreserveOrderAndSource() throws Exception {
+        JSONArray lite = new JSONArray()
+                .put(new JSONObject().put("id",11).put("name","讲解").put("hidden",false))
+                .put(new JSONObject().put("id",0).put("name","轻柔").put("hidden",true));
+        JSONArray dots = new JSONArray().put(new JSONObject().put("id","sample-1").put("name","原声")
+                .put("transcript","今天好。").put("hidden",false));
+        JSONObject data = new JSONObject().put("lite",lite).put("dots",dots);
+        JSONObject saved = MainActivity.validateVoices(data);
+        assertEquals(11,saved.getJSONArray("lite").getJSONObject(0).getInt("id"));
+        assertTrue(saved.getJSONArray("lite").getJSONObject(1).getBoolean("hidden"));
+        assertEquals("今天好。",saved.getJSONArray("dots").getJSONObject(0).getString("transcript"));
+        lite.put(lite.getJSONObject(0));
+        assertThrows(java.io.IOException.class,()->MainActivity.validateVoices(data));
+    }
+
     @Test public void designAndCloneKeepInputsSeparate() throws Exception {
         JSONObject input=new JSONObject().put("text","新的台词").put("description","清亮女声")
                 .put("refId","test-1").put("transcript","录音原话");
