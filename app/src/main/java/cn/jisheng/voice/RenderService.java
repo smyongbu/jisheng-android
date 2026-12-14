@@ -107,6 +107,9 @@ public final class RenderService extends Service {
                     String text=Transcriber.transcribe(this,Library.file(this,meta.getString("id"),".wav"));
                     if(text.trim().isEmpty()) throw new IOException("未识别到语音");
                     finish("transcribed",text);
+                } else if ("design".equals(intent.getAction()) || "clone".equals(intent.getAction())) {
+                    studio(meta,temp);
+                    finish("ok",meta.getString("name")+"已保存到作品");
                 } else {
                     render(meta,temp);
                     clean(temp);
@@ -133,6 +136,22 @@ public final class RenderService extends Service {
     private static void clean(File dir) {
         File[] files=dir.listFiles();
         if(files!=null) for(File f:files) f.delete();
+    }
+    private void studio(JSONObject m,File folder) throws Exception {
+        boolean design="design".equals(m.getString("kind"));
+        Models.check(this,Models.FIRE);
+        if (!Models.installed(this,Models.FIRE)) throw new IOException("请先导入 FireRedTTS3 Instruct");
+        if (new StatFs(folder.getPath()).getAvailableBytes()<200_000_000L)
+            throw new IOException("请预留 200 MB 存储空间");
+        float[] reference=design ? null : Wave.readMono(Library.file(this,m.getString("refId"),".wav"),24000,12);
+        step("正在载入 FireRedTTS3 Instruct");
+        File wav=new File(folder,"studio.wav");
+        try (DotEngine engine=new DotEngine(Models.path(this,Models.FIRE),design?DotEngine.DESIGN:DotEngine.CLONE)) {
+            step(design?"正在根据描述设计音色":"正在用参考音色朗读新台词");
+            engine.render(m.getString("text").trim(),reference,m.optString("transcript").trim(),
+                    m.optString("description").trim(),wav);
+        }
+        Library.commit(this,wav,m);
     }
     private void render(JSONObject m,File folder) throws Exception {
         boolean dots=m.getBoolean("dots");

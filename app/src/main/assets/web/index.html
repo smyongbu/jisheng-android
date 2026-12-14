@@ -42,6 +42,47 @@
           <p id="style-hint"></p>
         </section>
       </main>
+      <main id="design-page" class="voice-page" hidden>
+        <section class="voice-card">
+          <div class="voice-title"><label for="description">音色描述</label><output id="description-count" for="description"></output></div>
+          <div class="voice-options three" role="group" aria-label="音色示例" id="design-presets"></div>
+          <textarea id="description" rows="3" maxlength="180" placeholder="描述声音的年龄、音色、语气和语速" required></textarea>
+        </section>
+        <section class="voice-card">
+          <div class="voice-title"><label for="design-text">试听台词</label><output id="design-text-count" for="design-text"></output></div>
+          <textarea id="design-text" rows="3" maxlength="80" placeholder="输入要用新音色朗读的内容" required></textarea>
+          <div class="studio-tools">
+            <button class="voice-link" type="button" id="example-text">填入示例</button>
+            <button class="voice-link" type="button" id="design-script">用配音台词</button>
+          </div>
+        </section>
+        <p class="studio-tip">试听会保存到作品。选中喜欢的声音，点「用此音色克隆」就能换台词。</p>
+      </main>
+      <main id="clone-page" class="voice-page" hidden>
+        <section class="voice-card">
+          <div class="voice-title"><h2>参考录音</h2><button id="clear-clone" hidden type="button" class="voice-link">移除</button></div>
+          <p id="clone-label" class="take-title"></p>
+          <div id="clone-player"></div>
+          <div class="voice-options">
+            <button type="button" id="import-clone">导入 WAV</button>
+            <button type="button" id="choose-clone">从作品选</button>
+          </div>
+          <div class="voice-title transcript-title">
+            <label for="clone-transcript">录音原话</label>
+            <button class="voice-link" type="button" id="clone-asr">自动转录</button>
+          </div>
+          <textarea rows="2" id="clone-transcript" maxlength="260" placeholder="填写与参考录音一致的原话" required></textarea>
+        </section>
+        <section class="voice-card">
+          <div class="voice-title"><label for="clone-text">新台词</label><output id="clone-text-count" for="clone-text"></output></div>
+          <textarea rows="3" id="clone-text" maxlength="80" placeholder="输入要用参考音色朗读的新内容" required></textarea>
+          <div class="studio-tools"><button type="button" id="clone-script" class="voice-link">用配音台词</button></div>
+        </section>
+      </main>
+      <div id="studio-model" hidden>
+        <button class="voice-link" type="button" id="studio-model-link">FireRedTTS3 Instruct · 4.15 GB ›</button>
+        <p id="studio-model-info"></p>
+      </div>
       <main id="works-page" class="voice-page" hidden><div id="takes"></div></main>
       <main id="models-page" class="voice-page" hidden><div id="models"></div></main>
     </div>
@@ -51,6 +92,8 @@
     </div>
     <nav class="voice-nav" aria-label="主导航">
       <button type="button" data-page="compose" aria-current="page"><span class="nav-icon" aria-hidden="true">◉</span>配音</button>
+      <button type="button" data-page="design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4v6m0 4v6M12 4v10m0 4v2M20 4v2m0 4v10"/><circle cx="4" cy="12" r="2"/><circle cx="12" cy="16" r="2"/><circle cx="20" cy="8" r="2"/></svg>音色设计</button>
+      <button type="button" data-page="clone"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="14" height="14" rx="3"/><path d="M7 4a3 3 0 0 1 2-1h9a3 3 0 0 1 3 3v9a3 3 0 0 1-1 2M7 13v2m3-5v8m3-6v4"/></svg>声音克隆</button>
       <button type="button" data-page="works"><span class="nav-icon" aria-hidden="true">▤</span>作品</button>
       <button type="button" data-page="models"><span class="nav-icon" aria-hidden="true">▱</span>模型</button>
     </nav>

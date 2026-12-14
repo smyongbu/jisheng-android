@@ -261,6 +261,10 @@ public final class MainActivity extends Activity {
                         .put("draft",Library.read(draftFile())).put("job",activeJob).put("engine",true);
             case "draft":
                 JSONObject normalized = normalize(data);
+                for (String key : new String[]{"design","clone"}) {
+                    JSONObject form=data.optJSONObject(key);
+                    if (form!=null) normalized.put(key,studioSettings(key,form,false));
+                }
                 Library.save(draftFile(),normalized);
                 return new JSONObject();
             case "analyze": return new JSONObject().put("text",Wave.analyze(take(data.getString("id"))));
@@ -307,6 +311,27 @@ public final class MainActivity extends Activity {
         if(value.length()>length || value.indexOf('\0')>=0) throw new IOException("输入文字超过限制或含无效字符");
         return value;
     }
+    static JSONObject studioSettings(String kind, JSONObject data, boolean render) throws Exception {
+        boolean design="design".equals(kind);
+        if (!design && !"clone".equals(kind)) throw new IOException("无效的声音任务");
+        String text=limit(data.optString("text"),80);
+        JSONObject meta=new JSONObject().put("kind",kind).put("text",text)
+                .put("name",design?"音色设计":"声音克隆");
+        if (render && !text.codePoints().anyMatch(Character::isLetterOrDigit))
+            throw new IOException("请填写要朗读的台词");
+        if (design) {
+            String desc=limit(data.optString("description"),180);
+            if (render && desc.trim().isEmpty()) throw new IOException("请填写音色描述");
+            meta.put("description",desc);
+        } else {
+            String ref=limit(data.optString("refId"),100);
+            String transcript=limit(data.optString("transcript"),260);
+            if (render && (ref.isEmpty() || transcript.trim().isEmpty()))
+                throw new IOException("请选择参考录音并填写原话");
+            meta.put("refId",ref).put("transcript",transcript);
+        }
+        return meta;
+    }
     private static int bounded(int value,int min,int max) throws IOException {
         if(value<min || value>max) throw new IOException("配音设置超出范围");
         return value;
@@ -326,6 +351,14 @@ public final class MainActivity extends Activity {
             take(id);
             Models.check(this,false);
             meta = new JSONObject().put("id",id);
+        } else if ("design".equals(kind) || "clone".equals(kind)) {
+            meta=studioSettings(kind,input,true);
+            if (!Models.installed(this,Models.FIRE)) throw new IOException("请先导入 FireRedTTS3 Instruct");
+            if ("clone".equals(kind)) {
+                long duration=Wave.duration(take(meta.getString("refId")));
+                if (duration<1000 || duration>12000) throw new IOException("请选择 1 至 12 秒的参考录音");
+            }
+            Models.check(this,Models.FIRE);
         } else if ("tts".equals(kind)) {
             meta = normalize(input);
             String script = meta.getString("text");
@@ -383,6 +416,14 @@ public final class MainActivity extends Activity {
         });
     }
 
+    private static int modelIndex(String kind) {
+        switch(kind) {
+            case "mf": return 0;
+            case "edit": return 1;
+            case "fire": return Models.FIRE;
+            default: return -1;
+        }
+    }
     private void pick(int id, JSONObject data) throws Exception {
         ensureIdle();
         String kind = data.getString("kind");
@@ -392,8 +433,8 @@ public final class MainActivity extends Activity {
             take(exportId);
             picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("audio/wav")
                     .putExtra(Intent.EXTRA_TITLE,"即声配音-"+exportId+".wav");
-        } else if ("mf".equals(kind) || "edit".equals(kind)) {
-            if (!Models.supportsDots()) throw new IOException("DotTTS 需要 64 位 ARM 手机");
+        } else if (modelIndex(kind)>=0) {
+            if (!Models.supportsDots()) throw new IOException("此模型需要 64 位 ARM 手机");
             picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
         } else if ("wav".equals(kind) || "ref".equals(kind)) {
             picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*");
@@ -422,8 +463,8 @@ public final class MainActivity extends Activity {
                 Library.copy(new FileInputStream(take(exported)),getContentResolver().openOutputStream(uri),Long.MAX_VALUE);
                 return new JSONObject();
             }
-            if ("mf".equals(kind) || "edit".equals(kind)) {
-                Models.importModel(this,uri,"mf".equals(kind)?0:1,progress->{});
+            if (modelIndex(kind)>=0) {
+                Models.importModel(this,uri,modelIndex(kind),progress->{});
                 return new JSONObject();
             }
             return importWave(uri,"ref".equals(kind));

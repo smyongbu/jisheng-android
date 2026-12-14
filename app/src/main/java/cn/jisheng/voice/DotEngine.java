@@ -6,16 +6,18 @@ import java.nio.charset.StandardCharsets;
 
 final class DotEngine implements AutoCloseable {
     static { System.loadLibrary("jisheng"); }
-    private static native long open(byte[] path, int threads) throws IOException;
+    static final int DOTS = 0, DESIGN = 1, CLONE = 2;
+    private static native long open(byte[] path, int threads, int mode) throws IOException;
     private static native float[] run(long ctx, byte[] text, float[] pcm, byte[] transcript,
                                       byte[] instruction, int[] rate) throws IOException;
     private static native void free(long ctx);
     private long ctx;
 
     private static byte[] utf(String s) { return s.getBytes(StandardCharsets.UTF_8); }
-    DotEngine(File model) throws IOException {
-        ctx = open(utf(model.getAbsolutePath()), Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())));
-        if (ctx == 0) throw new IOException("无法创建 DotTTS 会话");
+    DotEngine(File model) throws IOException { this(model,DOTS); }
+    DotEngine(File model, int mode) throws IOException {
+        ctx = open(utf(model.getAbsolutePath()), Math.max(1, Math.min(4, Runtime.getRuntime().availableProcessors())),mode);
+        if (ctx == 0) throw new IOException("无法创建本地合成会话");
     }
     void render(String text, float[] pcm, String transcript, String instruction, File wav) throws IOException {
         int[] rate = new int[1];

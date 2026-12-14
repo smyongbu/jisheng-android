@@ -40,8 +40,19 @@ body.app-window{margin:0;background:#131920}
 #phoneApp .voice-dock{padding:0 15px 8px}
 #phoneApp .voice-dock p{padding-bottom:6px;color:var(--blue);overflow-wrap:anywhere}
 #phoneApp .voice-primary{width:100%;min-height:48px;color:#27140e;background:var(--primary);border-color:transparent;font-weight:500}
-#phoneApp .voice-nav{display:flex;gap:6px;padding:5px 8px;background:#18202a}
-#phoneApp .voice-nav button{flex:1;display:grid;place-items:center;gap:2px;min-height:50px;background:transparent;border-color:transparent;color:var(--muted);font-size:.82rem}
+#phoneApp .voice-nav{display:grid;grid-template-columns:1fr 1.25fr 1.25fr 1fr 1fr;gap:2px;padding:5px 6px;background:#18202a}
+#phoneApp .voice-nav button{display:grid;place-items:center;grid-template-rows:22px auto;gap:3px;min-width:0;padding:5px 1px;min-height:52px;background:transparent;border-color:transparent;color:var(--muted);font-size:.82rem}
+#phoneApp .voice-nav svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
+#phoneApp .studio-tools{display:flex;justify-content:flex-end;gap:14px;margin:5px 0 -5px}
+#phoneApp .transcript-title{margin-top:12px}
+#phoneApp .studio-tip{margin:12px 4px}
+#phoneApp #studio-model{margin:12px 4px 0;border-top:1px solid var(--border);padding-top:6px}
+#phoneApp #studio-model-link{padding-left:0}
+#phoneApp #studio-model-info{margin-top:0}
+#phoneApp .studio-use{width:100%;margin-top:9px;color:var(--green);border-color:#527f70}
+#phoneApp .model-card .voice-title output{flex-shrink:0}
+#phoneApp .model-card p{overflow-wrap:anywhere}
+#phoneApp .voice-dock p{max-height:20vh;overflow:auto}
 #phoneApp .voice-nav [aria-current]{color:var(--blue);background:#24334a}
 #phoneApp .nav-icon{font-size:1.18rem}
 #phoneApp .take-title{overflow-wrap:anywhere}

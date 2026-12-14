@@ -24,6 +24,8 @@ std::string stringOf(JNIEnv *env, jbyteArray bytes) {
     return out;
 }
 struct Context {
+    bool fire = false;
+    bool design = false;
     audiocpp_registry *registry = nullptr;
     audiocpp_model *model = nullptr;
     audiocpp_session *session = nullptr;
@@ -36,7 +38,7 @@ struct Context {
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_cn_jisheng_voice_DotEngine_open(JNIEnv *env, jclass, jbyteArray filename, jint threads) {
+Java_cn_jisheng_voice_DotEngine_open(JNIEnv *env, jclass, jbyteArray filename, jint threads, jint mode) {
     try {
         auto ptr = std::make_unique<Context>();
         auto path = stringOf(env, filename);
@@ -44,15 +46,17 @@ Java_cn_jisheng_voice_DotEngine_open(JNIEnv *env, jclass, jbyteArray filename, j
         if (setenv("TMPDIR", path.substr(0, path.rfind('/')).c_str(), 1) != 0)
             throw std::runtime_error("Cannot set private model cache");
         check(audiocpp_registry_create(nullptr, &ptr->registry));
-        audiocpp_model_config cfg{"dots_tts",nullptr,nullptr,nullptr};
+        ptr->fire = mode != 0;
+        ptr->design = mode == 1;
+        audiocpp_model_config cfg{ptr->fire ? "fireredtts3" : "dots_tts",nullptr,nullptr,nullptr};
         check(audiocpp_model_load(ptr->registry, path.c_str(), &cfg, nullptr, &ptr->model));
         audiocpp_backend_config backend{"cpu",0,threads};
         std::unique_ptr<audiocpp_options, decltype(&audiocpp_options_free)> options(
             audiocpp_options_create(), audiocpp_options_free);
         if (!options) throw std::bad_alloc();
-        check(audiocpp_options_set(options.get(), "dots_tts.mem_saver", "true"));
-        check(audiocpp_options_set(options.get(), "dots_tts.reference_cache_slots", "1"));
-        check(audiocpp_session_create(ptr->model, "tts", "offline", &backend, options.get(), &ptr->session));
+        check(audiocpp_options_set(options.get(), ptr->fire ? "fireredtts3.mem_saver" : "dots_tts.mem_saver", "true"));
+        if (!ptr->fire) check(audiocpp_options_set(options.get(), "dots_tts.reference_cache_slots", "1"));
+        check(audiocpp_session_create(ptr->model, ptr->design ? "vdes" : "tts", "offline", &backend, options.get(), &ptr->session));
         return reinterpret_cast<jlong>(ptr.release());
     } catch (const std::exception &e) { fail(env,e); return 0; }
 }
@@ -69,17 +73,28 @@ Java_cn_jisheng_voice_DotEngine_run(JNIEnv *env, jclass, jlong handle, jbyteArra
         std::unique_ptr<audiocpp_request, decltype(&audiocpp_request_free)> req(
             audiocpp_request_create(), audiocpp_request_free);
         if (!req) throw std::bad_alloc();
-        check(audiocpp_request_set_text(req.get(), text.c_str(), nullptr));
+        check(audiocpp_request_set_text(req.get(), text.c_str(), ctx->fire ? "Chinese" : nullptr));
         auto option = [&](const char *key, const char *value) {
             check(audiocpp_request_set_option(req.get(), key, value));
         };
-        option("seed", "1234");
-        option("max_tokens", "384");
+        if (ctx->fire) {
+            option("num_inference_steps", "4");
+            option("template_name", ctx->design ? "voice_design" : "instruct_tts");
+            if (ctx->design) {
+                if (audio || edit.empty()) throw std::runtime_error("Missing voice description");
+                option("instruct", edit.c_str());
+            } else if (!audio || refText.empty() || !edit.empty()) {
+                throw std::runtime_error("Missing reference audio or transcript");
+            }
+        } else {
+            option("seed", "1234");
+            option("max_tokens", "384");
+        }
         if (audio) {
             std::vector<float> pcm(env->GetArrayLength(audio));
             env->GetFloatArrayRegion(audio, 0, pcm.size(), pcm.data());
             if (edit.empty()) {
-                check(audiocpp_request_set_voice_audio(req.get(),pcm.data(),pcm.size(),48000,1));
+                check(audiocpp_request_set_voice_audio(req.get(),pcm.data(),pcm.size(),ctx->fire ? 24000 : 48000,1));
                 if (!refText.empty()) option("reference_text",refText.c_str());
             } else {
                 check(audiocpp_request_set_audio(req.get(),pcm.data(),pcm.size(),48000,1));
@@ -99,7 +114,7 @@ Java_cn_jisheng_voice_DotEngine_run(JNIEnv *env, jclass, jlong handle, jbyteArra
         int sr = 0, channels = 0;
         check(audiocpp_result_audio(raw,&data,&frames,&sr,&channels));
         if (!data || channels != 1 || sr <= 0 || sr > 96000 || !frames || frames > sr * 60u)
-            throw std::runtime_error("Invalid DotTTS output");
+            throw std::runtime_error("Invalid synthesis output");
         env->SetIntArrayRegion(rate,0,1,&sr);
         auto copy = env->NewFloatArray(frames);
         if (copy) env->SetFloatArrayRegion(copy,0,frames,data);

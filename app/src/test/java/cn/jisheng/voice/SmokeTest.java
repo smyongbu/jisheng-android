@@ -16,6 +16,25 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34)
 public class SmokeTest {
+    @Test public void designAndCloneKeepInputsSeparate() throws Exception {
+        JSONObject input=new JSONObject().put("text","新的台词").put("description","清亮女声")
+                .put("refId","test-1").put("transcript","录音原话");
+        JSONObject design=MainActivity.studioSettings("design",input,true);
+        assertEquals("新的台词",design.getString("text"));
+        assertEquals("清亮女声",design.getString("description"));
+        assertFalse(design.has("refId") || design.has("transcript"));
+        JSONObject clone=MainActivity.studioSettings("clone",input,true);
+        assertEquals("录音原话",clone.getString("transcript"));
+        assertEquals("test-1",clone.getString("refId"));
+        assertFalse(clone.has("description"));
+        input.remove("refId");
+        assertThrows(java.io.IOException.class,()->MainActivity.studioSettings("clone",input,true));
+        MainActivity.studioSettings("clone",input,false);
+        input.put("text","字".repeat(81));
+        assertThrows(java.io.IOException.class,()->MainActivity.studioSettings("design",input,true));
+        assertEquals(4_149_194_336L,Models.SIZES[Models.FIRE]);
+        for (long size : Models.SIZES) assertTrue(size<=Models.LIMIT);
+    }
     @Test public void opensPackagedFrontendAndRestrictsResources() throws Exception {
         try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
@@ -28,6 +47,8 @@ public class SmokeTest {
             try (var stream = page.getData()) {
                 String source = new String(stream.readAllBytes(),StandardCharsets.UTF_8);
                 assertTrue(source.contains("id=\"phoneApp\""));
+                assertTrue(source.contains("id=\"design-page\""));
+                assertTrue(source.contains("id=\"clone-page\""));
                 assertTrue(source.contains("/ui/app.js"));
                 assertFalse(source.contains("id=\"phoneFrame\""));
             }

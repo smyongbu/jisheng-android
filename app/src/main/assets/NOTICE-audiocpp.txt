@@ -1,4 +1,4 @@
-audio.cpp v0.9.8 — Android ARM64 C ABI, CPU, custom model selection: dots_tts
+audio.cpp v0.9.8 — Android ARM64 C ABI, CPU, custom model selection: dots_tts, fireredtts3
 https://github.com/0xShug0/audio.cpp/tree/v0.9.8
 The engine is distributed separately from any GGUF model or voice files.
 

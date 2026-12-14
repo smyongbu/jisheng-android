@@ -2,6 +2,7 @@
 import argparse
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import re
 import subprocess
@@ -26,6 +27,32 @@ STATIC = {
 VOICES = ["女声 1", "女声 2", "男声 1", "男声 2"]
 MAX_WAVE = 100_000_000
 LOG = logging.getLogger("jisheng.preview")
+FIRE_CLI = ROOT.parents[1] / "创作工坊/TTS模型/运行环境/audio.cpp-v0.9.8-cpu/audiocpp_cli.exe"
+FIRE_WEIGHTS = (Path("D:/程序/共享模型仓库/fireredtts3-instruct-gguf-q8") /
+                "d10b30545a7488e023baf7e34833c26a431734d7/fireredtts3-instruct-q8_0.gguf")
+STUDIO = {"design":"音色设计", "clone":"声音克隆"}
+
+
+def fire_ready():
+    return FIRE_CLI.is_file() and FIRE_WEIGHTS.is_file() and FIRE_WEIGHTS.stat().st_size == 4_149_194_336
+
+
+def studio_settings(kind, data, render=False):
+    if not isinstance(data,dict):
+        raise ValueError("无效的声音设置")
+    meta = {"kind":kind,"name":STUDIO[kind]}
+    fields = {"description":180} if kind=="design" else {"refId":100,"transcript":260}
+    for key, size in {"text":80, **fields}.items():
+        value = data.get(key,"")
+        if not isinstance(value,str) or "\0" in value or len(value.encode("utf-16-le"))//2 > size:
+            raise ValueError("输入文字超过限制或含无效字符")
+        meta[key] = value
+    if render:
+        if not any(c.isalnum() for c in meta["text"]):
+            raise ValueError("请填写要朗读的台词")
+        if not all(meta[k].strip() for k in fields):
+            raise ValueError("请填写音色描述" if kind=="design" else "请选择参考录音并填写原话")
+    return meta
 
 
 def page_html():
@@ -67,6 +94,9 @@ def validated_draft(data):
             raise ValueError("配音设置超出范围")
         draft[key] = value
     draft["dots"] = False
+    for kind in STUDIO:
+        if kind in data:
+            draft[kind]=studio_settings(kind,data[kind])
     return draft
 
 
@@ -125,7 +155,21 @@ class Workspace:
         return {"takes":takes,"draft":read_json(self.data/"draft.json"),"job":
                 self.job.get("id","") if self.job.get("state") == "busy" else "",
                 "models":[{"name":name,"installed":False,"deviceOnly":True}
-                          for name in ("DotTTS MeanFlow","DotTTS Edit")],"engine":self.engine}
+                          for name in ("DotTTS MeanFlow","DotTTS Edit")] +
+                         [{"name":"FireRedTTS3 Instruct","installed":fire_ready()}],"engine":self.engine}
+
+    def studio_command(self, meta, output):
+        design=meta["kind"]=="design"
+        command=[str(FIRE_CLI),"--family","fireredtts3","--model",str(FIRE_WEIGHTS),
+                 "--backend","cpu","--task","vdes" if design else "tts","--language","Chinese",
+                 "--text",meta["text"].strip(),"--session-option","fireredtts3.mem_saver=true",
+                 "--request-option","num_inference_steps=4","--out",str(output)]
+        if design:
+            return command+["--request-option","template_name=voice_design",
+                            "--request-option","instruct="+meta["description"].strip()]
+        return command+["--request-option","template_name=instruct_tts",
+                        "--voice-ref",str(self.take(meta["refId"])),
+                        "--request-option","reference_text="+meta["transcript"].strip()]
 
     def worker_command(self,*args):
         return [sys.executable,str(ROOT/"dev/engine.py"),*map(str,args)]
@@ -141,7 +185,7 @@ class Workspace:
 
     def launch(self, kind, data):
         self.ensure_idle()
-        if not self.engine:
+        if kind not in STUDIO and not self.engine:
             raise ValueError("本机轻量引擎未就绪，请安装 sherpa-onnx 与 numpy")
         if kind == "tts":
             if data.get("dots"):
@@ -150,16 +194,26 @@ class Workspace:
             if not re.search(r"\w",meta["text"]):
                 raise ValueError("请先输入台词")
             meta["name"] = VOICES[meta["voice"]]
+        elif kind in STUDIO:
+            meta=studio_settings(kind,data,True)
+            if kind=="clone" and not 1000<=wav_duration(self.take(meta["refId"]),True)<=12000:
+                raise ValueError("请选择 1 至 12 秒的参考录音")
+            if not fire_ready():
+                raise ValueError("本机缺少 FireRedTTS3 Instruct Q8 模型或 audio.cpp 引擎")
         elif kind == "asr":
             meta = {"id":data["id"]}
             self.take(meta["id"])
         else:
             raise ValueError("无效任务")
         self.job = {"id":new_id(),"state":"busy","info":"正在载入本机模型"}
+        if kind in STUDIO:
+            self.job["info"]=STUDIO[kind]+"中 · 本机 CPU"
+        LOG.info("任务 %s 开始 %s",self.job["id"],kind)
         threading.Thread(target=self.run_job,args=(self.job,kind,meta),daemon=True).start()
         return {"id":self.job["id"]}
 
     def run_job(self, job, kind, meta):
+        started=time.monotonic()
         with tempfile.TemporaryDirectory(dir=self.data) as directory:
             work=Path(directory)
             try:
@@ -167,6 +221,8 @@ class Workspace:
                     config=work/"config.json"
                     save_json(config,meta)
                     command=self.worker_command("tts",config,work/"take.wav")
+                elif kind in STUDIO:
+                    command=self.studio_command(meta,work/"take.wav")
                 else:
                     command=self.worker_command("asr",self.take(meta["id"]))
                 with self.lock:
@@ -174,31 +230,45 @@ class Workspace:
                         return
                     log=(work/"worker.log").open("w+",encoding="utf-8")
                     self.process = subprocess.Popen(command,env=self.environment,stdout=subprocess.PIPE,stderr=log,
+                                                    cwd=FIRE_CLI.parent if kind in STUDIO else ROOT,
                                                     encoding="utf-8",errors="replace",
                                                     creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
                     process = self.process
                 try:
-                    try:
-                        output,_ = process.communicate(timeout=900)
-                    except subprocess.TimeoutExpired:
-                        process.kill()
-                        process.communicate()
-                        raise ValueError("本机处理超时")
+                    while True:
+                        try:
+                            output,_ = process.communicate(timeout=15)
+                            break
+                        except subprocess.TimeoutExpired:
+                            elapsed=int(time.monotonic()-started)
+                            if elapsed>=900:
+                                process.kill()
+                                process.communicate()
+                                raise ValueError("本机处理超时") from None
+                            LOG.info("任务 %s %s 已运行 %s 秒",job["id"],kind,elapsed)
+                            with self.lock:
+                                if job["state"]=="busy" and kind in STUDIO:
+                                    job["info"]=f"{STUDIO[kind]}中 · 本机 CPU · {elapsed} 秒"
                     log.seek(0)
                     details=log.read()
-                    if details:
+                    if details and kind not in STUDIO:
                         LOG.info("音频引擎任务 %s %s\n%s",job["id"],kind,details[-2400:])
                 finally:
                     log.close()
                 with self.lock:
                     if job["state"] != "busy":
                         return
-                    result=self.worker_result(output)
-                    if kind == "tts":
+                    if kind in STUDIO:
+                        if process.returncode or not (work/"take.wav").is_file():
+                            raise ValueError(f"FireRedTTS3 合成失败（{process.returncode}），请检查可用内存和输入")
+                    else:
+                        result=self.worker_result(output)
+                    if kind == "tts" or kind in STUDIO:
                         self.commit(work/"take.wav",meta)
-                        job.update(state="ok",info="配音已保存到作品")
+                        job.update(state="ok",info=STUDIO.get(kind,"配音")+"已保存到作品")
                     else:
                         job.update(state="transcribed",info=result["text"])
+                    LOG.info("任务 %s 完成 %s 用时 %.1f 秒",job["id"],kind,time.monotonic()-started)
             except Exception as exc:
                 LOG.exception("音频任务 %s 失败",job["id"])
                 with self.lock:
@@ -229,6 +299,7 @@ class Workspace:
                 if payload["id"] != self.job.get("id") or self.job.get("state") != "busy":
                     raise ValueError("任务已结束")
                 self.job.update(state="error",info="已取消任务")
+                LOG.info("任务 %s 已取消",self.job["id"])
                 if self.process is not None and self.process.poll() is None:
                     self.process.kill()
                 return {}
@@ -405,8 +476,10 @@ def main():
     logs.mkdir(exist_ok=True)
     formatter=logging.Formatter("%(asctime)s %(levelname)s %(message)s")
     for name,level in (("normal.log",logging.INFO),("error.log",logging.WARNING)):
-        handler=logging.FileHandler(logs/name,encoding="utf-8")
+        handler=RotatingFileHandler(logs/name,encoding="utf-8",maxBytes=2_000_000,backupCount=1)
         handler.setLevel(level)
+        if level==logging.INFO:
+            handler.addFilter(lambda record: record.levelno<logging.WARNING)
         handler.setFormatter(formatter)
         LOG.addHandler(handler)
     LOG.setLevel(logging.INFO)

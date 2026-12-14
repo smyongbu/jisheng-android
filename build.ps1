@@ -30,7 +30,11 @@ try {
     & "$env:ANDROID_HOME/build-tools/36.0.0/zipalign.exe" -c -P 16 4 $apk
     if ($LASTEXITCODE) {throw 'APK 内存页对齐失败'}
     $manifest=& "$env:ANDROID_HOME/build-tools/36.0.0/aapt2.exe" dump badging $apk
-    if ($LASTEXITCODE -or ($manifest -match 'android.permission.INTERNET') -or !($manifest -match "native-code: 'arm64-v8a'") -or !($manifest -match "versionName='0.1.1'")) {
+    $config=Get-Content 'app/build.gradle' -Raw
+    $version=[regex]::Match($config,"versionName = '([0-9.]+)'").Groups[1].Value
+    $code=[regex]::Match($config,'versionCode = (\d+)').Groups[1].Value
+    if ($LASTEXITCODE -or ($manifest -match 'android.permission.INTERNET') -or !($manifest -match "native-code: 'arm64-v8a'") -or
+        !($manifest -match "name='cn\.jisheng\.voice' versionCode='$code' versionName='$([regex]::Escape($version))'")) {
         throw '安装包必须支持离线 ARM64'
     }
     $models=@{
@@ -62,8 +66,9 @@ try {
         }
     } finally { $bundle.Dispose() }
     New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
-    Copy-Item -LiteralPath $apk -Destination 'dist/即声配音-0.1.1.apk'
-    Get-FileHash 'dist/即声配音-0.1.1.apk'
+    $dest="dist/即声配音-$version.apk"
+    Copy-Item -LiteralPath $apk -Destination $dest
+    Get-FileHash $dest
 } finally {
     Remove-Item Env:JISHENG_SIGN_PASS,Env:JISHENG_SIGN_FILE -ErrorAction SilentlyContinue
     Pop-Location

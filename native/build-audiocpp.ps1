@@ -41,13 +41,17 @@ $configure = @(
     '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_POSITION_INDEPENDENT_CODE=ON',
     '-DENGINE_ENABLE_NATIVE_CPU=OFF', '-DENGINE_ENABLE_OPENMP=OFF', '-DGGML_OPENMP=OFF',
     '-DAUDIOCPP_BUILD_NATIVE_MODEL_MANAGER=OFF', '-DAUDIOCPP_DEPLOYMENT_BUILD=ON',
-    '-DAUDIOCPP_BUILD_C_API=ON', '-DAUDIOCPP_MODEL_SET=custom', '-DAUDIOCPP_MODELS=dots_tts',
+    '-DAUDIOCPP_BUILD_C_API=ON', '-DAUDIOCPP_MODEL_SET=custom', '-DAUDIOCPP_MODELS=dots_tts,fireredtts3',
     '-DBUILD_SHARED_LIBS=OFF', '-DAUDIOCPP_VERSION=0.9.8'
 )
-& $cmake @configure 2>&1 | Tee-Object -FilePath "$WorkDir\configure-arm64.log"
-if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
-& $cmake --build $build --target audiocpp -j $Jobs 2>&1 | Tee-Object -FilePath "$WorkDir\build-arm64.log"
-if ($LASTEXITCODE -ne 0) { throw 'audio.cpp build failed' }
+# CMake 3.22 on Windows can abort when launched from a non-ASCII working directory.
+Push-Location -LiteralPath $WorkDir
+try {
+    & $cmake @configure 2>&1 | Tee-Object -FilePath "$WorkDir\configure-arm64.log"
+    if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+    & $cmake --build $build --target audiocpp -j $Jobs 2>&1 | Tee-Object -FilePath "$WorkDir\build-arm64.log"
+    if ($LASTEXITCODE -ne 0) { throw 'audio.cpp build failed' }
+} finally { Pop-Location }
 
 $so = Join-Path $build 'bin\libaudiocpp.so'
 $elf = & "$llvm\llvm-readelf.exe" -Whd --dyn-syms $so
