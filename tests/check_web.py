@@ -134,6 +134,8 @@ def check(page, url):
     expect(root).to_have_count(1)
     assert len(page.frames) == 1
     expect(root.locator("#script")).to_be_editable()
+    expect(root.locator("#compose-page input[type=range]")).to_have_count(1)
+    expect(root.locator("#speed")).to_be_visible()
     injected = page.evaluate("""() => {
         const node=document.querySelector('#script');
         const style=document.createElement('style');
@@ -166,7 +168,10 @@ def check(page, url):
     root.get_by_role("button", name="女声 2", exact=True).click()
     root.get_by_role("button", name="科技新品", exact=True).click()
     expect(root.locator("#speed-value")).to_have_text("120%")
-    root.locator("#generate").click()
+    with page.expect_request(lambda request: request.url.endswith("/api/start")) as pending:
+        root.locator("#generate").click()
+    settings = pending.value.post_data_json["data"]
+    assert settings["speed"] == 120 and "pause" not in settings
     card=root.locator("[data-take-id]").first
     expect(card).to_contain_text("女声 2",timeout=120000)
     expect(card).to_contain_text("120%")

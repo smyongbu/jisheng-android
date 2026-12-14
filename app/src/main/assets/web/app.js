@@ -5,11 +5,11 @@
   const preview = !!root.closest("#phoneFrame");
   const voices = ["女声 1", "女声 2", "男声 1", "男声 2"];
   const presets = [
-    ["自然连贯", 100, 160, ""], ["轻快口播", 115, 85, "轻快自然"],
-    ["开箱体验", 112, 130, "略带惊喜"], ["科技新品", 120, 90, "自信、清晰"],
-    ["好物分享", 108, 145, "亲切、真诚"], ["沉稳讲解", 92, 240, "沉稳从容"]
+    ["自然连贯", 100, ""], ["轻快口播", 115, "轻快自然"],
+    ["开箱体验", 112, "略带惊喜"], ["科技新品", 120, "自信、清晰"],
+    ["好物分享", 108, "亲切、真诚"], ["沉稳讲解", 92, "沉稳从容"]
   ];
-  const defaults = {text:"", dots:false, voice:0, style:"", speed:100, pause:160, preset:0, refId:"", transcript:""};
+  const defaults = {text:"", dots:false, voice:0, style:"", speed:100, preset:0, refId:"", transcript:""};
   const examples = [
     ["清亮女声","年轻女声，音色明亮，语气亲切，语速轻快。"],
     ["沉稳男声","成熟男声，声音低沉厚实，语气沉稳，吐字清晰。"],
@@ -234,11 +234,9 @@
     get("presets").hidden = draft.dots && !hasEdit();
     get("speed-row").hidden = draft.dots && !hasEdit();
     get("speed").value = draft.speed;
-    get("pause").value = draft.pause;
     get("speed-value").textContent = draft.speed + "%";
-    get("pause-value").textContent = draft.pause + " ms";
     get("style-hint").textContent = hasEdit() ? "语气与语速由 DotTTS Edit 分步生成。" :
-      draft.dots ? "导入 DotTTS Edit 后可调整语气和语速。" : "预设调整合成语速和句间停顿。";
+      draft.dots ? "导入 DotTTS Edit 后可调整语气和语速。" : "预设调整合成语速。";
   }
   async function updateState() {
     const data = await api("state");
@@ -248,7 +246,7 @@
   }
   async function initialize() {
     const data = await updateState();
-    const {design,clone,...compose}=data.draft;
+    const {design,clone,pause:legacyPause,...compose}=data.draft;
     draft = {...defaults,...compose};
     restoreStudio("design",design);
     restoreStudio("clone",clone);
@@ -383,7 +381,7 @@
       if (take.dots && (!models[0]?.installed || ((take.speed !== 100 || take.style) && !models[1]?.installed)))
         throw new Error("请先导入作品使用的 DotTTS 模型");
       draft = {...defaults,...take};
-      delete draft.id; delete draft.duration; delete draft.time; delete draft.name;
+      delete draft.id; delete draft.duration; delete draft.time; delete draft.name; delete draft.pause;
       if (draft.refId && !takes.some(t => t.id === draft.refId)) {
         draft.refId = ""; draft.transcript = "";
         status("原参考音频已删除，请重新选择。",true);
@@ -494,7 +492,7 @@
     }
   }
   function switchEngine(dots) {
-    draft.dots=dots; draft.style=""; draft.speed=100; draft.pause=160; draft.preset=0;
+    draft.dots=dots; draft.style=""; draft.speed=100; draft.preset=0;
     queueSave(); showPage("compose");
   }
   function paintModels() {
@@ -511,7 +509,7 @@
       list.append(card);
     };
     const composition = showAll || section==="compose";
-    if (composition) add("轻量中文","内置","Kokoro · 约 125 MB\n四种中文音色，支持合成语速和句间停顿。",
+    if (composition) add("轻量中文","内置","Kokoro · 约 125 MB\n四种中文音色，支持调整合成语速。",
       button(draft.dots?"使用轻量配音":"当前使用中",()=>switchEngine(false)));
     if (composition || section==="clone") add("中文转录","内置","Zipformer · 约 26 MB\n用于录音原话识别和作品转录。");
     for (const [i,model] of models.entries()) {
@@ -631,8 +629,8 @@
     stopAudio();studio.clone.refId="";studio.clone.transcript="";queueSave();paintStudio();
   });
   attach("clone-asr",()=>startJob("asr",{id:studio.clone.refId}));
-  presets.forEach(([name,speed,pause,tone],i)=>get("presets").append(button(name,()=>{
-    draft.speed=speed;draft.pause=pause;draft.style=hasEdit()?tone:"";draft.preset=i;
+  presets.forEach(([name,speed,tone],i)=>get("presets").append(button(name,()=>{
+    draft.speed=speed;draft.style=hasEdit()?tone:"";draft.preset=i;
     queueSave();paintCompose();
   })));
   get("script").oninput=event=>{
@@ -640,8 +638,9 @@
   };
   get("reference-text").oninput=event=>changeDraft("transcript",event.target.value);
   get("style").oninput=event=>{changeDraft("style",event.target.value,true);pressed(get("presets"),-1);};
-  for (const [id,unit] of [["speed","%"],["pause"," ms"]]) get(id).oninput=event=>{
-    changeDraft(id,Number(event.target.value),true);get(id+"-value").textContent=event.target.value+unit;
+  get("speed").oninput=event=>{
+    changeDraft("speed",Number(event.target.value),true);
+    get("speed-value").textContent=event.target.value+"%";
     pressed(get("presets"),-1);
   };
   attach("generate",async ()=>{
