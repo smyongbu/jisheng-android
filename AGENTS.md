@@ -1,0 +1,1 @@
+- Android 界面开发、预览、排查和验收先读本目录的 [.agents/skills/android-ui/SKILL.md](.agents/skills/android-ui/SKILL.md)，按其中规范实施和验证。同一任务可复用已读内容。
