@@ -1,4 +1,5 @@
 <resources>
+    <color name="voice_background">#1A263A</color>
     <style name="Theme.Jisheng" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">#131920</item>
         <item name="android:colorAccent">#91B2FF</item>

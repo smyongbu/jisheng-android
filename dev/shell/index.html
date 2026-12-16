@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>即声配音手机开发</title>
+  <title>即声 · 手机开发</title>
   <link rel="stylesheet" href="/shell/preview.css">
 
 <link rel="stylesheet" href="/shell/ratio-tooltips.css"><link rel="stylesheet" href="/shell/preview-theme.css"><script src="/shell/preview-theme.js"></script><link rel="stylesheet" href="/ui/phone-dialog.css"><link rel="stylesheet" href="/ui/app.css"></head>
@@ -11,11 +11,29 @@
   <div class="preview-layout">
     <aside class="preview-guide">
 
-      <h1 id="previewTitle">即声配音手机开发</h1>
+      <h1 id="previewTitle">即声 · 手机开发</h1>
       <div class="size-switch" aria-label="页面快捷入口">
         <button type="button" data-preview-action="compose">配音</button>
         <button type="button" data-preview-action="design">音色设计</button>
         <button type="button" data-preview-action="clone">声音克隆</button>
+        <button type="button" data-preview-action="edit">声音编辑</button>
+      </div>
+      <div class="model-preview" role="group" aria-label="预览数据">
+        <span>预览数据</span>
+        <div class="size-switch">
+          <button type="button" data-source="local">本机数据</button>
+          <button type="button" data-source="demo">模拟数据</button>
+        </div>
+        <small id="sourceHint">切换数据保留当前页面，两套作品独立保存。</small>
+      </div>
+      <div class="model-preview" role="group" aria-labelledby="modelPreviewLabel">
+        <span id="modelPreviewLabel">模型状态</span>
+        <div class="size-switch">
+          <button type="button" data-model-state="installed" aria-pressed="true" class="is-active">有模型</button>
+          <button type="button" data-model-state="missing" aria-pressed="false">无模型</button>
+        </div>
+        <small id="modelPreviewHint" aria-live="polite">仅切换界面，不影响本机模型文件。</small>
+        <button type="button" class="folder-permission" data-preview-toggle="askFolderAccess" aria-pressed="true">每次扫描前重新授权</button>
       </div>
       <details id="previewSettings">
         <summary>预览设置</summary>
@@ -35,9 +53,12 @@
   </div>
 
 
+  <script src="/shell/android-file-picker.js"></script>
   <script src="/shell/preview.js"></script>
 <script src="/shell/ratio-tooltips.js"></script><script src="/ui/phone-dialog.js"></script><script src="/shell/preview-panel.js"></script>
+<script defer src="/shell/demo-documents.js"></script>
 <script defer src="/ui/voice-input.js"></script>
 <script defer src="/ui/reference.js"></script>
+<script defer src="/ui/production.js"></script>
 <script defer src="/ui/app.js"></script></body>
 </html>

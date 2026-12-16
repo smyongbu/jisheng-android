@@ -56,6 +56,13 @@ public class SmokeTest {
         }
     }
 
+    @Test public void scriptTxtAcceptsLongerTextThanReferenceTranscript() throws Exception {
+        String text = "甲".repeat(1500);
+        assertEquals(text, MainActivity.readTextFile(new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8)),true));
+        byte[] tooLong = (text+"乙").getBytes(StandardCharsets.UTF_8);
+        assertThrows(java.io.IOException.class,()->MainActivity.readTextFile(new ByteArrayInputStream(tooLong),true));
+    }
+
     @Test public void microphonePcmAndJoinedClipsKeepOrder() throws Exception {
         try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
@@ -66,6 +73,9 @@ public class SmokeTest {
             java.util.Arrays.fill(pcm,(short)-16384);
             String b = VoiceRecorder.save(activity,pcm,12000,24000).getString("id");
             String id = activity.joinReference(new JSONArray().put(b).put(a)).getString("id");
+            JSONArray clips = Library.read(Library.file(activity,id,".json")).getJSONArray("clips");
+            assertEquals(b,clips.getString(0));
+            assertEquals(a,clips.getString(1));
             File output = Library.file(activity,id,".wav");
             assertEquals(1000,Wave.duration(output));
             float[] samples = Wave.readMono(output,24000,12);
@@ -98,6 +108,64 @@ public class SmokeTest {
         assertThrows(java.io.IOException.class,()->MainActivity.validateVoices(data));
     }
 
+    @Test public void rhythmSettingsKeepStableIdsAndValidateCustomValues() throws Exception {
+        JSONObject builtin = new JSONObject().put("id",3).put("hidden",true).put("name","改名");
+        JSONObject custom = new JSONObject().put("id",Integer.MAX_VALUE).put("hidden",false)
+                .put("name","开场白").put("speed",107).put("style","轻快有力");
+        JSONArray rows = new JSONArray().put(custom).put(builtin);
+        JSONObject library = new JSONObject().put("rows",rows);
+        JSONArray saved = MainActivity.validateRhythms(library).getJSONArray("rows");
+        assertEquals(Integer.MAX_VALUE,saved.getJSONObject(0).getInt("id"));
+        assertEquals("轻快有力",saved.getJSONObject(0).getString("style"));
+        assertEquals(107,saved.getJSONObject(0).getInt("speed"));
+        assertTrue(saved.getJSONObject(1).getBoolean("hidden"));
+        assertFalse(saved.getJSONObject(1).has("name"));
+        for (int key : new int[]{-1,0,5,Integer.MAX_VALUE})
+            assertEquals(key,MainActivity.normalize(new JSONObject().put("preset",key)).getInt("preset"));
+        assertThrows(java.io.IOException.class,()->MainActivity.normalize(new JSONObject().put("preset",2147483648L)));
+        rows.put(builtin);
+        assertThrows(java.io.IOException.class,()->MainActivity.validateRhythms(library));
+        rows.remove(2);
+        for (Object[] invalid : new Object[][]{{"id",2147483648L},{"id",-1},{"hidden","true"},{"name","　"},
+                {"name","🎤".repeat(11)},{"style","字".repeat(81)},{"speed",131},{"speed",80.5}}) {
+            rows.put(0,new JSONObject(custom.toString()).put((String)invalid[0],invalid[1]));
+            assertThrows(java.io.IOException.class,()->MainActivity.validateRhythms(library));
+        }
+        JSONArray many = new JSONArray();
+        library.put("rows",many);
+        assertEquals(0,MainActivity.validateRhythms(library).getJSONArray("rows").length());
+        for (int i=0;i<64;i++) many.put(new JSONObject(custom.toString()).put("id",6+i).put("name","节奏"+i));
+        assertEquals(64,MainActivity.validateRhythms(library).getJSONArray("rows").length());
+        many.put(builtin);
+        assertThrows(java.io.IOException.class,()->MainActivity.validateRhythms(library));
+    }
+
+    @Test public void composeAlwaysUsesDotsAndHasReferencesForAllSpeakers() throws Exception {
+        for (String ref : new String[]{"","sample-1"}) {
+            JSONObject old = new JSONObject().put("text","字".repeat(1500)).put("refId",ref)
+                    .put("dots",false).put("fireVoice",!ref.isEmpty()).put("speed",115).put("style","轻快自然");
+            JSONObject draft = MainActivity.normalize(old);
+            assertTrue(draft.getBoolean("dots"));
+            assertFalse(draft.getBoolean("fireVoice"));
+            assertEquals(ref,draft.getString("refId"));
+            assertEquals(1500,draft.getString("text").length());
+            assertEquals(115,draft.getInt("speed"));
+            assertEquals("轻快自然",draft.getString("style"));
+        }
+        var assets = org.robolectric.RuntimeEnvironment.getApplication().getAssets();
+        try (var words = assets.open("speakers/transcript.txt")) {
+            assertFalse(new String(words.readAllBytes(),StandardCharsets.UTF_8).trim().isEmpty());
+        }
+        for (int i=0;i<Script.VOICES.length;i++) {
+            File wav=File.createTempFile("speaker",".wav");
+            try (var sample=assets.open("speakers/"+i+".wav")) {
+                Files.copy(sample,wav.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                assertTrue(Wave.duration(wav)>=1000 && Wave.duration(wav)<=12000);
+                assertTrue(Wave.readMono(wav,48000,12).length>=48000);
+            } finally { Files.deleteIfExists(wav.toPath()); }
+        }
+    }
+
     @Test public void designAndCloneKeepInputsSeparate() throws Exception {
         JSONObject input=new JSONObject().put("text","新的台词").put("description","清亮女声")
                 .put("refId","test-1").put("transcript","录音原话");
@@ -109,6 +177,16 @@ public class SmokeTest {
         assertEquals("录音原话",clone.getString("transcript"));
         assertEquals("test-1",clone.getString("refId"));
         assertFalse(clone.has("description"));
+        assertEquals("instruct",clone.getString("cloneModel"));
+        input.put("cloneModel","base").put("language","ZH_Sichuan");
+        clone=MainActivity.studioSettings("clone",input,true);
+        assertEquals(Models.BASE, Models.studioModel(clone.getString("cloneModel")));
+        assertEquals("ZH_Sichuan", clone.getString("language"));
+        assertEquals(4180336192L, Models.SIZES[Models.BASE]);
+        assertFalse(MainActivity.studioSettings("design",input,true).has("cloneModel"));
+        input.put("cloneModel","unknown");
+        assertThrows(java.io.IOException.class,()->MainActivity.studioSettings("clone",input,true));
+        input.remove("cloneModel");
         input.remove("refId");
         assertThrows(java.io.IOException.class,()->MainActivity.studioSettings("clone",input,true));
         MainActivity.studioSettings("clone",input,false);
@@ -117,11 +195,46 @@ public class SmokeTest {
         assertEquals(4_149_194_336L,Models.SIZES[Models.FIRE]);
         for (long size : Models.SIZES) assertTrue(size<=Models.LIMIT);
     }
+    @Test public void editUsesIndependentSourceAndRequiresAChange() throws Exception {
+        JSONObject data=new JSONObject().put("sourceId","wave-1").put("text","原话").put("style","轻柔").put("speed",93);
+        JSONObject edit=MainActivity.editSettings(data,true);
+        assertEquals("edit",edit.getString("kind"));
+        assertEquals("wave-1",edit.getString("sourceId"));
+        assertEquals(93,edit.getInt("speed"));
+        assertFalse(edit.has("refId"));
+        data.put("speed",100).put("style","");
+        assertThrows(java.io.IOException.class,()->MainActivity.editSettings(data,true));
+        assertEquals(100,MainActivity.editSettings(data,false).getInt("speed"));
+        data.put("speed",131);
+        assertThrows(java.io.IOException.class,()->MainActivity.editSettings(data,true));
+        data.put("speed",110).put("text","");
+        assertThrows(java.io.IOException.class,()->MainActivity.editSettings(data,true));
+        data.put("text","原话").put("sourceId","");
+        assertThrows(java.io.IOException.class,()->MainActivity.editSettings(data,true));
+    }
+    @Test public void editSplitsExactFramesWithoutChangingSource() throws Exception {
+        File dir=Files.createTempDirectory("edit-frames").toFile();
+        File original=new File(dir,"source.wav"), rejoined=new File(dir,"output.wav");
+        var parts=java.util.List.of(new File(dir,"1.wav"),new File(dir,"2.wav"));
+        try {
+            Wave.write(original,new float[]{.7f,.1f,-.2f,.3f,-.4f},24000);
+            byte[] before=Files.readAllBytes(original.toPath());
+            assertFalse(Wave.splitForEdit(original,parts,new long[]{1,3}));
+            assertTrue(Wave.splitForEdit(original,parts,new long[]{2,3}));
+            assertEquals(java.util.List.of(2L,3L),Wave.join(parts,rejoined,0));
+            assertArrayEquals(before,Files.readAllBytes(rejoined.toPath()));
+            assertArrayEquals(before,Files.readAllBytes(original.toPath()));
+        } finally {
+            for (File part:parts) part.delete();
+            original.delete();rejoined.delete();dir.delete();
+        }
+    }
     @Test public void opensPackagedFrontendAndRestrictsResources() throws Exception {
         try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
             MainActivity activity = controller.get();
             android.view.ViewGroup content = activity.findViewById(android.R.id.content);
-            WebView web = (WebView) content.getChildAt(0);
+            android.view.ViewGroup viewport = (android.view.ViewGroup) content.getChildAt(0);
+            WebView web = (WebView) viewport.getChildAt(0);
             WebResourceResponse page = activity.asset(Uri.parse(MainActivity.PAGE),"GET",null);
             assertEquals(200,page.getStatusCode());
             assertTrue(page.getResponseHeaders().get("Content-Security-Policy").contains("style-src 'self';"));
@@ -131,9 +244,18 @@ public class SmokeTest {
                 assertTrue(source.contains("id=\"phoneApp\""));
                 assertTrue(source.contains("id=\"design-page\""));
                 assertTrue(source.contains("id=\"clone-page\""));
+                assertTrue(source.contains("id=\"edit-page\""));
                 assertTrue(source.contains("/ui/app.js"));
                 assertFalse(source.contains("id=\"phoneFrame\""));
             }
+            assertEquals(200,activity.asset(Uri.parse(MainActivity.ORIGIN+"/ui/production.js"),"GET",null).getStatusCode());
+            Uri sample = Uri.parse(MainActivity.ORIGIN+"/speakers/11.wav");
+            WebResourceResponse firstBytes = activity.asset(sample,"GET","bytes=0-3");
+            assertEquals(206,firstBytes.getStatusCode());
+            try (var data = firstBytes.getData()) {
+                assertEquals("RIFF",new String(data.readAllBytes(),StandardCharsets.US_ASCII));
+            }
+            assertEquals(404,activity.asset(Uri.parse(MainActivity.ORIGIN+"/speakers/12.wav"),"GET",null).getStatusCode());
             assertFalse(web.getSettings().getAllowFileAccess());
             assertFalse(web.getSettings().getAllowContentAccess());
             assertEquals(404,activity.asset(Uri.parse("https://example.org/ui/app.js"),"GET",null).getStatusCode());

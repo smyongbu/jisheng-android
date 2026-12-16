@@ -54,12 +54,12 @@
     if (session.context.state !== "closed") session.context.close().catch(() => {});
   }
 
-  async function start() {
+  async function start(maxSeconds) {
     if (recording) throw new Error("正在录音，请先停止");
     if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
       throw new Error("当前浏览器不支持录音，请用本机浏览器打开开发页，或上传音频");
     }
-    const session = {context:new AudioContext({sampleRate:rate}), audio:new Float32Array(60 * rate), frames:0};
+    const session = {context:new AudioContext({sampleRate:rate}), audio:new Float32Array(maxSeconds * rate), frames:0};
     recording = session;
     try {
       const context = session.context;
@@ -96,6 +96,9 @@
     if (session) release(session);
     if (cancel) return null;
     if (!session) throw new Error("请先开始录音");
+    if (!session.audio.subarray(0,session.frames).some(sample => Math.abs(sample) >= 1/32768)) {
+      throw new Error("没有录到声音，请检查麦克风后重试");
+    }
     return wavFile("录音 " + new Date().toTimeString().slice(0, 8).replaceAll(":", "-") + ".wav",
                    [session.audio], session.frames);
   }
@@ -133,27 +136,31 @@
     return wavFile(file.name.replace(/\.[^.]+$/, "") + ".wav", channels, decoded.length);
   }
 
-  async function text(file) {
-    if (!file?.size) throw new Error("文本文件为空");
-    if (file.size > 65536) throw new Error("请选择 64 KB 以内的 TXT 文件");
-    const bytes = new Uint8Array(await file.arrayBuffer());
-    const decode = encoding => new TextDecoder(encoding, {fatal:true}).decode(bytes);
-    let content;
+  // Match the encoding and size limits of the Android document picker.
+  async function transcript(file,limit=260) {
+    if (!file?.size) throw new Error("TXT 文件没有文字");
+    if (file.size>65536) throw new Error("请选择 64 KB 以内的 TXT 文件");
+    const data=new Uint8Array(await file.arrayBuffer());
+    let encoding="utf-8";
+    if (data[0]===0xff && data[1]===0xfe) encoding="utf-16le";
+    if (data[0]===0xfe && data[1]===0xff) encoding="utf-16be";
+    const decode=name=>new TextDecoder(name,{fatal:true}).decode(data);
+    let text;
     try {
-      if (bytes[0] === 0xff && bytes[1] === 0xfe) content = decode("utf-16le");
-      else if (bytes[0] === 0xfe && bytes[1] === 0xff) content = decode("utf-16be");
-      else {
-        try { content = decode("utf-8"); }
-        catch { content = decode("gb18030"); }
-      }
+      text=decode(encoding);
     } catch {
-      throw new Error("无法读取文本，请将 TXT 另存为 UTF-8 后重试");
+      if (encoding==="utf-8") {
+        try { text=decode("gb18030"); }
+        catch { /* Unrecognized encoding. */ }
+      }
+      if (!text) throw new Error("无法识别 TXT 编码，请另存为 UTF-8 后重试");
     }
-    content = content.replace(/\r\n?/g, "\n").trim();
-    if (!content || content.includes("\0")) throw new Error("请选择含录音原话的 TXT 文件");
-    if (content.length > 260) throw new Error("参考文本最多 260 字，请只保留录音原话");
-    return content;
+    if (text.includes("\0")) throw new Error("请导入纯文本 TXT 文件");
+    text=text.replace(/\r\n?/g,"\n").trim();
+    if (!text) throw new Error("TXT 文件没有文字");
+    if (text.length>limit) throw new Error("最多 "+limit+" 字，请精简后导入");
+    return text;
   }
 
-  window.VoiceInput = {start, stop, wave, text};
+  window.VoiceInput = {start, stop, wave, transcript};
 })();

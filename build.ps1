@@ -37,26 +37,17 @@ try {
         !($manifest -match "name='cn\.jisheng\.voice' versionCode='$code' versionName='$([regex]::Escape($version))'")) {
         throw '安装包必须支持离线 ARM64'
     }
-    $models=@{
-        'assets/lite/model.int8.onnx'='2945b8da9bd8af4ed22e6b1af4ea27f57c4ccc8791a817579afe295259576283'
-        'assets/lite/voices-1.bin'='2686e773d5f1a40f7d58b2e3752b1c2dfd14a7170d1c0b192491f9d8aa6bfe18'
-        'assets/lite/voices-2.bin'='bca67a0d1e06e11ed437afbfa5ee11c4b1e6cbd6042f8ac865e1935471f763d8'
-        'assets/asr/model.int8.onnx'='68c9c943840f7d9cf3e8a4970ba50f404feb5277f611fa82b7e72267786fa84a'
-    }
     $bundle=[IO.Compression.ZipFile]::OpenRead((Get-Item $apk).FullName)
     try {
         $bad=$bundle.Entries | Where-Object {
-            $_.Length -gt 8000000000L -or
-            ($_.FullName -match '\.(onnx|gguf|pt|pth|safetensors|tflite)$' -and !$models.ContainsKey($_.FullName))
+            $_.Length -gt 8000000000L -or $_.FullName -match '\.(onnx|onnx\.data|gguf|pt|pth|safetensors|tflite|ort|bin)$'
         }
-        if($bad){throw '发现超限或未批准的模型文件'}
-        foreach ($name in $models.Keys) {
-            $stream=$bundle.GetEntry($name).Open()
-            try {
-                if ((Get-FileHash -InputStream $stream -Algorithm SHA256).Hash -ne $models[$name]) {throw "模型校验失败 $name"}
-            } finally { $stream.Dispose() }
+        if($bad){throw "发现模型权重或超限文件 $($bad.FullName -join ', ')"}
+        foreach ($sample in @('transcript.txt') + (0..11 | ForEach-Object { "$_.wav" })) {
+            if (!$bundle.GetEntry("assets/speakers/$sample")) {throw "缺少内置音色样本 $sample"}
         }
-        foreach ($file in 'index.html','app.js','reference.js','voice-input.js','app.css','phone-dialog.js','phone-dialog.css','ui.ttf') {
+        if (!$bundle.GetEntry('assets/asr/tokens.txt')) {throw '缺少中文识别词表'}
+        foreach ($file in 'index.html','app.js','production.js','reference.js','voice-input.js','app.css','phone-dialog.js','phone-dialog.css','ui.ttf') {
             $source=(Get-FileHash "app/src/main/assets/web/$file").Hash
             $stream=$bundle.GetEntry("assets/web/$file").Open()
             try {
@@ -68,7 +59,7 @@ try {
         }
     } finally { $bundle.Dispose() }
     New-Item -ItemType Directory -Path 'dist' -Force | Out-Null
-    $dest="dist/即声配音-$version.apk"
+    $dest="dist/即声-$version.apk"
     Copy-Item -LiteralPath $apk -Destination $dest
     Get-FileHash $dest
 } finally {

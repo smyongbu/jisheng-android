@@ -1,10 +1,13 @@
 """Loopback development server. Both entry points use the packaged WebView source."""
 import argparse
+from contextlib import ExitStack
+from html import escape
 import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +18,7 @@ import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+from dev.meanflow import MeanFlow
 
 ROOT = Path(__file__).resolve().parent
 UI = ROOT / "app/src/main/assets/web"
@@ -27,14 +31,46 @@ STATIC = {
 VOICES = [f"{gender}声 {n}" for first in (1, 3, 5) for gender in ("女", "男") for n in (first, first + 1)]
 MAX_WAVE = 100_000_000
 LOG = logging.getLogger("jisheng.preview")
-FIRE_CLI = ROOT.parents[1] / "创作工坊/TTS模型/运行环境/audio.cpp-v0.9.8-cpu/audiocpp_cli.exe"
+AUDIO_CLI = ROOT.parents[1] / "创作工坊/TTS模型/运行环境/audio.cpp-v0.9.8-cpu/audiocpp_cli.exe"
+SPEAKERS = UI.parent / "speakers"
+DOTS_ROOT = ROOT.parents[1] / "创作工坊/TTS模型/dots.tts"
+DOTS_MODELS = (DOTS_ROOT / "dots-tts-mf-q8_0.gguf", DOTS_ROOT / "dots-tts-edit-q8_0.gguf")
+DOTS_SIZES = (2_965_377_472, 2_962_805_408)
 FIRE_WEIGHTS = (Path("D:/程序/共享模型仓库/fireredtts3-instruct-gguf-q8") /
                 "d10b30545a7488e023baf7e34833c26a431734d7/fireredtts3-instruct-q8_0.gguf")
+BASE_WEIGHTS = DOTS_ROOT.parent / "audio.cpp/FireRedTTS3-Base-GGUF/fireredtts3-base-q8_0.gguf"
+FIRE_MODELS = {
+    "instruct": ("FireRedTTS3 Instruct", FIRE_WEIGHTS, 4_149_194_336),
+    "base": ("FireRedTTS3 Base", BASE_WEIGHTS, 4_180_336_192),
+}
 STUDIO = {"design":"音色设计", "clone":"声音克隆"}
 
 
-def fire_ready():
-    return FIRE_CLI.is_file() and FIRE_WEIGHTS.is_file() and FIRE_WEIGHTS.stat().st_size == 4_149_194_336
+def script_segments(script):
+    for line in script.splitlines():
+        for part in re.split(r"(?<=[。！？!?；;])", line):
+            part = part.strip()
+            while part:
+                end = min(32, len(part))
+                if len(part) > 32:
+                    for index in range(31, 15, -1):
+                        if part[index] in "，、,：: ":
+                            end = index + 1
+                            break
+                if re.search(r"\w", part[:end]):
+                    yield part[:end].strip()
+                part = part[end:].strip()
+
+
+def dots_ready(index):
+    model = DOTS_MODELS[index]
+    engine = AUDIO_CLI if index else AUDIO_CLI.with_name("audiocpp_server.exe")
+    return engine.is_file() and model.is_file() and model.stat().st_size == DOTS_SIZES[index]
+
+
+def fire_ready(model="instruct"):
+    _, weights, size = FIRE_MODELS[model]
+    return AUDIO_CLI.is_file() and weights.is_file() and weights.stat().st_size == size
 
 
 def checked_text(value, limit):
@@ -50,10 +86,17 @@ def studio_settings(kind, data, render=False):
     fields = {"description":180} if kind=="design" else {"refId":100,"transcript":260}
     for key, size in {"text":80, **fields}.items():
         meta[key] = checked_text(data.get(key,""),size)
-    if render and kind=="clone":
-        label = checked_text(data.get("voiceName",""),20).strip()
-        if label:
-            meta.update(name=label,fireVoice=True)
+    if kind=="clone":
+        language = checked_text(data.get("language","Chinese"),24)
+        if not re.fullmatch(r"[A-Za-z]+(?:_[A-Za-z]+)?",language):
+            raise ValueError("无效的台词语言或方言")
+        meta["language"] = language
+        model = data.get("cloneModel", "instruct")
+        if not isinstance(model, str) or model not in FIRE_MODELS:
+            raise ValueError("请选择可用的声音克隆模型")
+        meta["cloneModel"] = model
+    if render and kind=="clone" and data.get("voiceName"):
+        raise ValueError("配音已统一使用 DotTTS，请刷新页面")
     if render:
         if not any(c.isalnum() for c in meta["text"]):
             raise ValueError("请填写要朗读的台词")
@@ -73,12 +116,29 @@ def new_id():
 
 
 def save_json(path, value):
-    temp = path.with_name(path.name + ".part")
+    temp = None
     try:
-        temp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
-        os.replace(temp,path)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent,
+            prefix=f".{path.name}.", suffix=".part", delete=False,
+        ) as stream:
+            temp = Path(stream.name)
+            json.dump(value, stream, ensure_ascii=False)
+        for attempt in range(4):
+            try:
+                os.replace(temp, path)
+                break
+            except PermissionError:
+                # A Windows reader can temporarily prevent replacing the destination.
+                if os.name != "nt" or attempt == 3:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
     finally:
-        temp.unlink(missing_ok=True)
+        if temp is not None:
+            try:
+                temp.unlink(missing_ok=True)
+            except OSError:
+                LOG.warning("保存临时文件清理失败", exc_info=True)
 
 
 def read_json(path):
@@ -88,19 +148,75 @@ def read_json(path):
         return {}
 
 
+def validated_rhythms(data):
+    rows = data.get("rows")
+    if not isinstance(rows,list) or len(rows)>64:
+        raise ValueError("节奏列表无效，最多 64 项")
+    seen = set()
+    result = []
+    for row in rows:
+        if not isinstance(row,dict) or not isinstance(row.get("hidden"),bool):
+            raise ValueError("节奏显示设置无效")
+        key = row.get("id")
+        if type(key) is not int or not 0 <= key <= 2_147_483_647 or key in seen:
+            raise ValueError("节奏编号无效或重复")
+        seen.add(key)
+        item = {"id":key,"hidden":row["hidden"]}
+        # The six built-in presets are defined in the shared WebView UI.
+        if key >= 6:
+            name = checked_text(row.get("name"),20).strip()
+            if not name:
+                raise ValueError("节奏名称不能为空")
+            speed = row.get("speed")
+            if type(speed) is not int or not 80 <= speed <= 130:
+                raise ValueError("语速请输入 80 到 130 之间的整数")
+            item.update(name=name,speed=speed,style=checked_text(row.get("style",""),80))
+        result.append(item)
+    return {"rows":result}
+
+
+def tuning(meta,key):
+    default,low,high = {"steps":(4,1,16),"seed":(1234,0,999999)}.get(key,(4,1,8))
+    settings=meta.get("tuning")
+    value=settings.get(key) if isinstance(settings,dict) else None
+    return str(max(low,min(high,value)) if type(value) is int else default)
+
+
+def edit_settings(data, render=False):
+    if not isinstance(data,dict):
+        raise ValueError("无效的声音编辑设置")
+    speed, preset = data.get("speed",100), data.get("preset",-1)
+    if type(speed) is not int or not 80 <= speed <= 130:
+        raise ValueError("语速请输入 80 到 130 之间的整数")
+    if type(preset) is not int or not -1 <= preset <= 2_147_483_647:
+        raise ValueError("风格编号无效")
+    meta = dict(kind="edit", name="声音编辑", speed=speed, preset=preset,
+                sourceId=checked_text(data.get("sourceId",""),100),
+                text=checked_text(data.get("text",""),1500),
+                style=checked_text(data.get("style",""),80))
+    if render:
+        if not meta["sourceId"]:
+            raise ValueError("请选择要编辑的音频")
+        if not any(c.isalnum() for c in meta["text"]):
+            raise ValueError("请填写音频原话")
+        if not meta["style"].strip() and speed==100:
+            raise ValueError("请调整语气或语速")
+    return meta
+
+
 def validated_draft(data):
     draft = {}
     for key, size in (("text",1500),("style",80),("refId",100),("transcript",260)):
         draft[key] = checked_text(data.get(key,""),size)
-    for key,default,lo,hi in (("voice",0,0,len(VOICES)-1),("speed",100,80,130),("pause",160,0,800),("preset",0,-1,5)):
+    for key,default,lo,hi in (("voice",0,0,len(VOICES)-1),("speed",100,80,130),
+                              ("preset",0,-1,2_147_483_647)):
         value = data.get(key,default)
         if type(value) is not int or not lo <= value <= hi:
             raise ValueError("配音设置超出范围")
         draft[key] = value
-    draft["dots"] = False
-    draft["fireVoice"] = data.get("fireVoice",False)
-    if not isinstance(draft["fireVoice"],bool):
-        raise ValueError("参考音色设置无效")
+    draft.update(dots=True,fireVoice=False,pause=0,useStyle=data.get("useStyle") is not False)
+    if "edit" in data:
+        draft["edit"]=edit_settings(data["edit"])
     for kind in STUDIO:
         if kind in data:
             draft[kind]=studio_settings(kind,data[kind])
@@ -129,9 +245,15 @@ class Workspace:
         self.lock = threading.RLock()
         self.job = {}
         self.process = None
-        self.engine = subprocess.run(
-            [sys.executable,"-c","import numpy, sherpa_onnx"],env=self.environment,
-            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15).returncode == 0
+        self.meanflow = None
+        self.expiry = None
+        try:
+            self.engine = subprocess.run(
+                [sys.executable,"-c","import numpy, sherpa_onnx"],env=self.environment,
+                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15).returncode == 0
+        except subprocess.TimeoutExpired:
+            self.engine = False
+            LOG.warning("转录依赖探测超时，继续启动开发预览")
 
     def path(self, id, suffix):
         if not isinstance(id,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}",id):
@@ -199,24 +321,29 @@ class Workspace:
     def state(self):
         takes = [read_json(file) for file in sorted(self.data.glob("[0-9]*.json"),reverse=True)
                  if file.with_suffix(".wav").is_file()]
-        return {"takes":takes,"draft":read_json(self.data/"draft.json"),"job":
+        return {"takes":takes,"draft":read_json(self.data/"draft.json"),"jobKind":self.job.get("kind",""),"job":
                 self.job.get("id","") if self.job.get("state") == "busy" else "",
                 "voiceLibrary":read_json(self.data/"voices.json"),"speakers":VOICES,
-                "models":[{"name":name,"installed":False,"deviceOnly":True}
-                          for name in ("DotTTS MeanFlow","DotTTS Edit")] +
-                         [{"name":"FireRedTTS3 Instruct","installed":fire_ready()}],"engine":self.engine}
+                "rhythmLibrary":read_json(self.data/"rhythms.json"),
+                "models":[{"name":name,"installed":dots_ready(i)}
+                          for i,name in enumerate(("DotTTS MeanFlow","DotTTS Edit"))] +
+                         [{"name":spec[0],"installed":fire_ready(key)}
+                          for key,spec in FIRE_MODELS.items()],"engine":self.engine}
 
     def studio_command(self, meta, output):
         design=meta["kind"]=="design"
-        command=[str(FIRE_CLI),"--family","fireredtts3","--model",str(FIRE_WEIGHTS),
-                 "--backend","cpu","--task","vdes" if design else "tts","--language","Chinese",
+        model = "instruct" if design else meta.get("cloneModel","instruct")
+        task = "vdes" if design else "clon" if model=="base" else "tts"
+        command=[str(AUDIO_CLI),"--family","fireredtts3","--model",str(FIRE_MODELS[model][1]),
+                 "--backend","cpu","--task",task,"--language",meta.get("language","Chinese"),
                  "--text",meta["text"].strip(),"--session-option","fireredtts3.mem_saver=true",
-                 "--request-option","num_inference_steps=4","--out",str(output)]
+                 "--request-option","num_inference_steps="+tuning(meta,"steps"),"--threads",tuning(meta,"fireThreads"),"--out",str(output)]
         if design:
             return command+["--request-option","template_name=voice_design",
                             "--request-option","instruct="+meta["description"].strip()]
-        return command+["--request-option","template_name=instruct_tts",
-                        "--voice-ref",str(self.take(meta["refId"])),
+        if model=="instruct":
+            command.extend(["--request-option","template_name=instruct_tts"])
+        return command+["--voice-ref",str(self.take(meta["refId"])),
                         "--request-option","reference_text="+meta["transcript"].strip()]
 
     def worker_command(self,*args):
@@ -237,103 +364,262 @@ class Workspace:
             creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
         return self.worker_result(result.stdout)
 
+    def release_model(self):
+        if self.expiry:
+            self.expiry.cancel()
+            self.expiry = None
+        if self.meanflow:
+            self.meanflow.close()
+            self.meanflow = None
+
+    def retain_model(self, job):
+        def expire():
+            with self.lock:
+                if self.expiry is threading.current_thread():
+                    self.release_model()
+        job.update(loadId=self.meanflow.load_id, expires=int(time.time()*1000)+180000)
+        self.expiry = threading.Timer(180, expire)
+        self.expiry.daemon = True
+        self.expiry.start()
+
+    def prepare_edit(self,data):
+        meta=edit_settings(data,True)
+        source=self.take(meta["sourceId"])
+        saved=read_json(source.with_suffix(".json"))
+        duration=wav_duration(source,True)
+        # Only reuse frame boundaries that belong to this exact script and WAV.
+        frames=saved.get("segmentFrames")
+        if saved.get("text")==meta["text"] and isinstance(frames,list) and 1<len(frames)<=100:
+            with wave.open(str(source),"rb") as audio:
+                if (all(type(n) is int and 0<n<=60*audio.getframerate() for n in frames)
+                    and sum(frames)==audio.getnframes() and len(list(script_segments(meta["text"])))==len(frames)):
+                    meta["segmentFrames"]=frames
+        if duration>60000 and "segmentFrames" not in meta:
+            raise ValueError("长音频需保留原分段台词，或先裁剪到 60 秒内")
+        return meta
+
     def launch(self, kind, data):
         self.ensure_idle()
-        if kind not in STUDIO and not self.engine:
-            raise ValueError("本机轻量引擎未就绪，请安装 sherpa-onnx 与 numpy")
-        if kind == "tts":
-            if data.get("dots"):
-                raise ValueError("DotTTS 请在手机上运行")
+        if kind == "load":
+            if not dots_ready(0):
+                raise ValueError("请先导入 DotTTS MeanFlow")
+            meta = {}
+        elif kind == "edit":
+            meta=self.prepare_edit(data)
+            if not dots_ready(1):
+                raise ValueError("请先导入 DotTTS Edit")
+        elif kind == "tts":
             meta = validated_draft(data)
-            if meta["fireVoice"]:
-                raise ValueError("请使用 FireRedTTS3 合成参考音色")
-            if not re.search(r"\w",meta["text"]):
-                raise ValueError("请先输入台词")
-            names = read_json(self.data/"voices.json").get("lite", [])
-            meta["name"] = next((v["name"] for v in names if v["id"] == meta["voice"]), VOICES[meta["voice"]])
+            meta.update(kind="tts",style="",speed=100,preset=0,useStyle=False)
+            lines = list(script_segments(meta["text"]))
+            if not lines or len(lines)>100:
+                raise ValueError("请输入可朗读的台词，每次最多 100 段")
+            ref = meta["refId"]
+            if ref and not 1000<=wav_duration(self.take(ref),True)<=12000:
+                raise ValueError("请选择 1 至 12 秒的参考录音")
+            if not dots_ready(0):
+                raise ValueError("本机缺少 DotTTS MeanFlow 模型或 audio.cpp 引擎")
+            names = read_json(self.data/"voices.json").get("dots" if ref else "lite", [])
+            default = "参考音色" if ref else VOICES[meta["voice"]]
+            meta["name"] = next((v["name"] for v in names if v["id"] == (ref or meta["voice"])), default)
+            meta["reference"] = bool(ref)
         elif kind in STUDIO:
             meta=studio_settings(kind,data,True)
             if kind=="clone" and not 1000<=wav_duration(self.take(meta["refId"]),True)<=12000:
                 raise ValueError("请选择 1 至 12 秒的参考录音")
-            if not fire_ready():
-                raise ValueError("本机缺少 FireRedTTS3 Instruct Q8 模型或 audio.cpp 引擎")
+            model = meta.get("cloneModel","instruct")
+            if not fire_ready(model):
+                raise ValueError(f"本机缺少 {FIRE_MODELS[model][0]} Q8 模型或 audio.cpp 引擎")
         elif kind == "asr":
+            if not self.engine:
+                raise ValueError("转录需安装 sherpa-onnx 与 numpy")
             meta = {"id":data["id"]}
             self.take(meta["id"])
         else:
             raise ValueError("无效任务")
-        self.job = {"id":new_id(),"state":"busy","info":"正在载入本机模型"}
+        if kind!="asr" and isinstance(data.get("tuning"),dict):
+            meta["tuning"]=data["tuning"]
+        if kind != "tts":
+            self.release_model()
+        elif self.expiry:
+            self.expiry.cancel()
+            self.expiry = None
+        self.job = {"id":new_id(),"kind":kind,"state":"busy","info":"正在准备…"}
+        if kind == "load":
+            self.job["info"]="正在加载 DotTTS MeanFlow…"
         if kind in STUDIO:
             self.job["info"]=STUDIO[kind]+"中 · 本机 CPU"
         LOG.info("任务 %s 开始 %s",self.job["id"],kind)
-        threading.Thread(target=self.run_job,args=(self.job,kind,meta),daemon=True).start()
+        threading.Thread(target=self.run_job,args=(self.job,kind,meta,data.get("loadId")),daemon=True).start()
         return {"id":self.job["id"]}
 
-    def run_job(self, job, kind, meta):
+    def run_command(self, job, kind, work, command):
+        started=time.monotonic()
+        with self.lock:
+            if job["state"] != "busy":
+                raise InterruptedError("任务已取消")
+            log=(work/"worker.log").open("w+",encoding="utf-8")
+            self.process = subprocess.Popen(command,env=self.environment,stdout=subprocess.PIPE,stderr=log,
+                                            cwd=AUDIO_CLI.parent if kind!="asr" else ROOT,
+                                            encoding="utf-8",errors="replace",
+                                            creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+            process = self.process
+        try:
+            while True:
+                try:
+                    output,_ = process.communicate(timeout=15)
+                    break
+                except subprocess.TimeoutExpired:
+                    elapsed=int(time.monotonic()-started)
+                    if elapsed>=900:
+                        process.kill()
+                        process.communicate()
+                        raise ValueError("本机处理超时") from None
+                    LOG.info("任务 %s %s 已运行 %s 秒",job["id"],kind,elapsed)
+                    with self.lock:
+                        if job["state"]=="busy" and kind in STUDIO:
+                            job["info"]=f"{STUDIO[kind]}中 · 本机 CPU · {elapsed} 秒"
+            log.seek(0)
+            details=log.read()
+            if details and kind=="asr":
+                LOG.info("音频引擎任务 %s %s\n%s",job["id"],kind,details[-2400:])
+        finally:
+            log.close()
+        if job["state"]!="busy":
+            raise InterruptedError("任务已取消")
+        if kind=="asr":
+            return self.worker_result(output)
+        if process.returncode:
+            engine="DotTTS" if kind in ("tts","edit") else "FireRedTTS3"
+            raise ValueError(f"{engine} 合成失败（{process.returncode}），请检查可用内存和输入")
+
+    def render_dots(self, job, meta, work):
+        if meta["refId"]:
+            reference=self.take(meta["refId"])
+            transcript=meta["transcript"].strip()
+        else:
+            reference=SPEAKERS / f"{meta['voice']}.wav"
+            transcript=(SPEAKERS/"transcript.txt").read_text(encoding="utf-8").strip()
+        lines=list(script_segments(meta["text"]))
+        originals=[]
+        for i,line in enumerate(lines):
+            with self.lock:
+                if job["state"]!="busy":
+                    raise InterruptedError()
+                job["info"]=f"生成原声  {i+1} / {len(lines)}"
+            target=work/f"{i}-原声.wav"
+            self.meanflow.synthesize(line,reference,transcript,tuning(meta,"seed"),target)
+            wav_duration(target,True)
+            originals.append(target)
+        self.finish_dots(job, meta, work, lines, originals)
+
+    def render_edit(self,job,meta,work):
+        source=self.take(meta["sourceId"])
+        frames=meta.get("segmentFrames")
+        if not frames:
+            return self.finish_dots(job,meta,work,[meta["text"].strip()],[source])
+        parts=[]
+        with wave.open(str(source),"rb") as audio:
+            for i,count in enumerate(frames):
+                path=work/f"source-{i}.wav"
+                with wave.open(str(path),"wb") as part:
+                    part.setparams(audio.getparams())
+                    part.writeframes(audio.readframes(count))
+                parts.append(path)
+        self.finish_dots(job,meta,work,list(script_segments(meta["text"])),parts)
+
+    def finish_dots(self, job, meta, work, lines, originals):
+        style = meta["style"].strip()
+        meta["segmentFrames"] = []
+        base=[str(AUDIO_CLI),"--task","tts","--family","dots_tts","--backend","cpu",
+              "--threads",tuning(meta,"editThreads"),"--model",str(DOTS_MODELS[1])]
+        # Only open a WAV writer once format is known. Closing an unconfigured
+        # writer would mask the engine error if editing the first segment fails.
+        with ExitStack() as outputs:
+            for i,line in enumerate(lines):
+                if job["state"] != "busy":
+                    raise InterruptedError()
+                source=originals[i]
+                edits=[]
+                if style:
+                    edits.append(("调整语气",f'<emo desc="{escape(style)}">{escape(line)}</emo>'))
+                if meta["speed"]!=100:
+                    edits.append(("调整语速",f'<rate, factor={meta["speed"]/100:g}>{escape(line)}</rate>'))
+                for label,instruction in edits:
+                    # Edit budgets both source and output, one patch per 160 ms.
+                    # Allow a 50% longer output, including the slowest rate (80%).
+                    patches=(wav_duration(source)+159)//160
+                    budget=max(500,patches*5//2+48)
+                    options=["instruct="+instruction,"source_text="+line,"target_text="+line,
+                             "source_audio="+str(source),"template_name=edit","use_xvector=auto",
+                             "max_tokens="+str(budget)]
+                    with self.lock:
+                        job["info"]=f"{label}  {i+1} / {len(lines)}"
+                    args=[item for option in options for item in ("--request-option",option)]
+                    source=work/f"{i}-{label}.wav"
+                    self.run_command(job,"edit",work,base+["--text",line,*args,"--out",str(source)])
+                    if wav_duration(source,True)>90000:
+                        raise ValueError("编辑后的单段音频过长，请先裁剪原音频")
+                with wave.open(str(source),"rb") as part:
+                    if not i:
+                        mix = outputs.enter_context(wave.open(str(work/"take.wav"),"wb"))
+                        mix.setparams(part.getparams())
+                    elif mix.getparams()[:3]!=part.getparams()[:3]:
+                        raise ValueError("分段音频格式不一致")
+                    meta["segmentFrames"].append(part.getnframes())
+                    mix.writeframes(part.readframes(part.getnframes()))
+
+    def run_job(self, job, kind, meta, load_id):
         started=time.monotonic()
         with tempfile.TemporaryDirectory(dir=self.data) as directory:
             work=Path(directory)
             try:
-                if kind == "tts":
-                    config=work/"config.json"
-                    save_json(config,meta)
-                    command=self.worker_command("tts",config,work/"take.wav")
+                if kind in ("load","tts"):
+                    with self.lock:
+                        if job["state"]!="busy":
+                            return
+                        threads=tuning(meta,"mfThreads")
+                        if kind=="load":
+                            self.meanflow=MeanFlow(AUDIO_CLI,DOTS_MODELS[0],threads,self.environment,job["id"])
+                        elif not self.meanflow or self.meanflow.load_id!=load_id or self.meanflow.threads!=threads:
+                            raise ValueError("模型已释放或设置已更改，请重新加载")
+                        self.process=self.meanflow.process
+                if kind=="load":
+                    self.meanflow.wait_ready()
+                elif kind=="tts":
+                    self.render_dots(job,meta,work)
+                elif kind=="edit":
+                    self.render_edit(job,meta,work)
                 elif kind in STUDIO:
-                    command=self.studio_command(meta,work/"take.wav")
+                    self.run_command(job,kind,work,self.studio_command(meta,work/"take.wav"))
                 else:
-                    command=self.worker_command("asr",self.take(meta["id"]))
+                    result=self.run_command(job,kind,work,self.worker_command("asr",self.take(meta["id"])))
                 with self.lock:
                     if job["state"] != "busy":
                         return
-                    log=(work/"worker.log").open("w+",encoding="utf-8")
-                    self.process = subprocess.Popen(command,env=self.environment,stdout=subprocess.PIPE,stderr=log,
-                                                    cwd=FIRE_CLI.parent if kind in STUDIO else ROOT,
-                                                    encoding="utf-8",errors="replace",
-                                                    creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-                    process = self.process
-                try:
-                    while True:
-                        try:
-                            output,_ = process.communicate(timeout=15)
-                            break
-                        except subprocess.TimeoutExpired:
-                            elapsed=int(time.monotonic()-started)
-                            if elapsed>=900:
-                                process.kill()
-                                process.communicate()
-                                raise ValueError("本机处理超时") from None
-                            LOG.info("任务 %s %s 已运行 %s 秒",job["id"],kind,elapsed)
-                            with self.lock:
-                                if job["state"]=="busy" and kind in STUDIO:
-                                    job["info"]=f"{STUDIO[kind]}中 · 本机 CPU · {elapsed} 秒"
-                    log.seek(0)
-                    details=log.read()
-                    if details and kind not in STUDIO:
-                        LOG.info("音频引擎任务 %s %s\n%s",job["id"],kind,details[-2400:])
-                finally:
-                    log.close()
-                with self.lock:
-                    if job["state"] != "busy":
-                        return
-                    if kind in STUDIO:
-                        if process.returncode or not (work/"take.wav").is_file():
-                            raise ValueError(f"FireRedTTS3 合成失败（{process.returncode}），请检查可用内存和输入")
-                    else:
-                        result=self.worker_result(output)
-                    if kind == "tts" or kind in STUDIO:
-                        self.commit(work/"take.wav",meta)
-                        job.update(state="ok",info=STUDIO.get(kind,"配音")+"已保存到作品")
+                    if kind == "load":
+                        job.update(state="loaded",info="模型已加载")
+                    elif kind in ("tts","edit") or kind in STUDIO:
+                        take = self.commit(work/"take.wav",meta)
+                        job.update(state="ok",takeId=take["id"],info=("声音编辑" if kind=="edit" else STUDIO.get(kind,"配音"))+"已保存到作品")
                     else:
                         job.update(state="transcribed",info=result["text"])
+                    if self.meanflow:
+                        self.retain_model(job)
                     LOG.info("任务 %s 完成 %s 用时 %.1f 秒",job["id"],kind,time.monotonic()-started)
+            except InterruptedError:
+                return
             except Exception as exc:
-                LOG.exception("音频任务 %s 失败",job["id"])
                 with self.lock:
                     if job["state"] == "busy":
+                        LOG.exception("音频任务 %s 失败",job["id"])
                         job.update(state="error",info=str(exc))
             finally:
                 with self.lock:
-                    self.process=None
+                    if self.job is job:
+                        if job["state"]=="error":
+                            self.release_model()
+                        self.process=None
 
     def ensure_idle(self):
         if self.job.get("state") == "busy" or self.process is not None:
@@ -346,6 +632,9 @@ class Workspace:
             if action=="voiceLibrary":
                 save_json(self.data/"voices.json",self.voice_library(payload))
                 return {}
+            if action=="rhythmLibrary":
+                save_json(self.data/"rhythms.json",validated_rhythms(payload))
+                return {}
             if action=="draft":
                 save_json(self.data/"draft.json",validated_draft(payload))
                 return {}
@@ -354,11 +643,14 @@ class Workspace:
             if action=="job":
                 if payload["id"] != self.job.get("id"):
                     return {"state":"error","info":"任务已结束"}
+                # Keep retry disabled until the cancelled worker has released the session.
+                if self.job["kind"]=="load" and self.process is not None and self.job["state"]=="error":
+                    return dict(self.job, state="busy", info="正在释放模型…")
                 return dict(self.job)
             if action=="cancel":
                 if payload["id"] != self.job.get("id") or self.job.get("state") != "busy":
                     raise ValueError("任务已结束")
-                self.job.update(state="error",info="已取消任务")
+                self.job.update(state="error",info="已取消加载" if self.job["kind"]=="load" else "已取消任务")
                 LOG.info("任务 %s 已取消",self.job["id"])
                 if self.process is not None and self.process.poll() is None:
                     self.process.kill()
@@ -384,7 +676,7 @@ class Workspace:
                     self.edit_audio(action,out,*files)
                     if not 1000 <= wav_duration(out,True) <= 12000:
                         raise ValueError("合并后的参考音频需为 1 至 12 秒")
-                    meta = self.commit(out,{"name":"合并录音","text":f"参考音频 · {len(files)} 段"})
+                    meta = self.commit(out,{"name":"合并录音","text":f"参考音频 · {len(files)} 段","clips":ids})
                     return {"id":meta["id"]}
             if action=="trim":
                 file = self.take(payload["id"])
@@ -398,7 +690,109 @@ class Workspace:
         raise ValueError("不支持此操作")
 
 
+class DemoWorkspace(Workspace):
+    """Isolated preview data. Only built-in speaker clips are used for simulated jobs."""
+    def __init__(self, data, python_path):
+        super().__init__(data, python_path)
+        self.engine = True
+        self.line = (SPEAKERS/"transcript.txt").read_text(encoding="utf-8").strip()
+        design = studio_settings("design",dict(text=self.line,description="年轻女声，音色明亮，语气亲切，语速轻快。"))
+        ref = self.sample(0,design)
+        clone = studio_settings("clone",dict(text=self.line,refId=ref["id"],transcript=self.line))
+        self.sample(2,dict(design,description="沉稳男声，咬字清晰，适合新闻播报。"))
+        self.sample(4,dict(clone,cloneModel="base"))
+        self.sample(1,clone)
+        for voice in (2,1):
+            draft = validated_draft(dict(text=self.line,voice=voice))
+            self.sample(voice,dict(draft,kind="tts",name=VOICES[voice]))
+        save_json(data/"draft.json",dict(draft,design=design,clone=clone))
+        save_json(data/"voices.json",dict(
+            lite=[dict(id=i,name=name,hidden=i>=4) for i,name in enumerate(VOICES)],
+            dots=[dict(id=ref["id"],name="清亮旁白",transcript=self.line,hidden=False)]))
+
+    def sample(self, speaker, meta):
+        with tempfile.TemporaryDirectory(dir=self.data) as folder:
+            audio = Path(folder)/"sample.wav"
+            sample = SPEAKERS/f"{speaker}.wav"
+            if meta["kind"] == "tts":
+                # Simulate one take with the bundled clip, tracking its segment boundaries.
+                parts = len(list(script_segments(meta["text"])))
+                if not 1 <= parts <= 100:
+                    raise ValueError("请输入可朗读的台词，每次最多 100 段")
+                with wave.open(str(sample), "rb") as source, wave.open(str(audio), "wb") as out:
+                    out.setparams(source.getparams())
+                    meta["segmentFrames"] = []
+                    for index in range(parts):
+                        count = (index+1)*source.getnframes()//parts - source.tell()
+                        out.writeframesraw(source.readframes(count))
+                        meta["segmentFrames"].append(count)
+            else:
+                shutil.copyfile(sample,audio)
+            return self.commit(audio,dict(meta,demo=True))
+
+    def state(self):
+        result = super().state()
+        for model in result["models"]:
+            model["installed"] = True
+        return result
+
+    def launch(self, kind, data):
+        self.ensure_idle()
+        if not isinstance(data,dict):
+            raise ValueError("无效任务")
+        if kind=="tts":
+            meta=validated_draft(data)
+            speaker=meta["voice"]
+            meta.update(kind="tts",name=VOICES[speaker],reference=bool(meta["refId"]),style="",speed=100,preset=0,useStyle=False)
+        elif kind=="edit":
+            meta=self.prepare_edit(data)
+        elif kind in STUDIO:
+            meta=studio_settings(kind,data,True)
+            speaker=0 if kind=="design" else (4 if meta["cloneModel"]=="base" else 1)
+        elif kind=="asr":
+            self.take(data["id"])
+        elif kind!="load":
+            raise ValueError("无效任务")
+        job=self.job=dict(id=new_id(),state="busy",kind=kind,info="正在模拟处理…")
+        def complete():
+            with self.lock:
+                if job["state"]!="busy":
+                    return
+                if kind=="asr":
+                    job.update(state="transcribed",info=self.line)
+                    return
+                if kind=="load":
+                    job.update(state="loaded",info="模拟加载完成")
+                else:
+                    try:
+                        if kind=="edit":
+                            with tempfile.TemporaryDirectory(dir=self.data) as folder:
+                                copy=Path(folder)/"edited.wav"
+                                shutil.copyfile(self.take(meta["sourceId"]),copy)
+                                take=self.commit(copy,dict(meta,demo=True))
+                        else:
+                            take=self.sample(speaker,meta)
+                    except (OSError,ValueError,wave.Error) as exc:
+                        job.update(state="error",info=str(exc))
+                        return
+                    job.update(state="ok",takeId=take["id"],info="模拟编辑已保存，播放原音频" if kind=="edit" else "已添加模拟作品，播放内置样音")
+                if kind in ("load","tts"):
+                    job.update(loadId=job["id"],expires=int(time.time()*1000)+180000)
+        timer=threading.Timer(2.5 if kind=="load" else 1.4,complete)
+        timer.daemon=True
+        timer.start()
+        return {"id":job["id"]}
+
+
 class Preview(BaseHTTPRequestHandler):
+    def workspace(self, demo):
+        if not demo:
+            return self.server.workspace
+        with self.server.demo_lock:
+            if self.server.demo is None:
+                self.server.demo = DemoWorkspace(Path(self.server.demo_dir),self.server.python_path)
+            return self.server.demo
+
     def allowed_host(self):
         return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
 
@@ -429,14 +823,18 @@ class Preview(BaseHTTPRequestHandler):
             return
         path=urlsplit(self.path).path
         try:
-            if path=="/":
+            if path in ("/", "/demo/"):
                 self.respond("text/html; charset=utf-8",page_html().encode())
                 return
             if path=="/favicon.ico":
                 self.headers_for(204,"image/x-icon",0)
                 return
-            if path.startswith("/audio/") and path.endswith(".wav"):
-                self.audio(self.server.workspace.take(path[7:-4]))
+            speaker = re.fullmatch(r"/speakers/([0-9]|1[01])\.wav",path)
+            if speaker:
+                self.audio(SPEAKERS / (speaker[1]+".wav"))
+                return
+            if path.startswith(("/audio/","/demo/audio/")) and path.endswith(".wav"):
+                self.audio(self.workspace(path.startswith("/demo/")).take(path.split("/audio/",1)[1][:-4]))
                 return
             match=re.fullmatch(r"/(ui|shell)/([A-Za-z0-9_.-]+)",path)
             if match:
@@ -489,30 +887,36 @@ class Preview(BaseHTTPRequestHandler):
             self.json_response({"error":"仅允许本机开发页面调用"},403)
             return
         path=urlsplit(self.path).path
+        demo=path.startswith("/demo/")
+        if demo:
+            path=path[5:]
         if not re.fullmatch(r"/api/[A-Za-z]+",path):
             self.json_response({"error":"接口不存在"},404)
             return
         action=path.removeprefix("/api/")
         try:
             length=int(self.headers.get("Content-Length","0"))
-            limit={"upload":MAX_WAVE,"voiceLibrary":60000}.get(action,20000)
+            limit={"upload":MAX_WAVE,"voiceLibrary":60000,"rhythmLibrary":60000}.get(action,20000)
             if not 0 < length <= limit:
                 raise ValueError("请求或 WAV 大小超出限制")
             if action=="upload":
                 if self.headers.get_content_type()!="audio/wav": raise ValueError("文件类型应为 WAV")
-                result=self.upload(length)
+                result=self.upload(length,self.workspace(demo))
             else:
                 if self.headers.get_content_type()!="application/json": raise ValueError("请求格式错误")
                 data=json.loads(self.rfile.read(length))
                 if not isinstance(data,dict): raise ValueError("请求格式错误")
-                result=self.server.workspace.dispatch(action,data)
+                result=self.workspace(demo).dispatch(action,data)
             self.json_response({"result":result})
+        except PermissionError:
+            LOG.warning("操作 %s 的数据访问被拒绝", action, exc_info=True)
+            message = "草稿保存失败，预览服务没有数据目录的写入权限。" if action == "draft" else "预览服务无法访问本地数据，请检查数据目录权限。"
+            self.json_response({"error": message}, 500)
         except (ValueError, KeyError, TypeError, OSError, wave.Error, EOFError, subprocess.TimeoutExpired) as exc:
             LOG.warning("操作 %s 失败",action,exc_info=True)
             self.json_response({"error":str(exc)[:240] or "请求或音频文件不完整"},400)
 
-    def upload(self,length):
-        workspace=self.server.workspace
+    def upload(self,length,workspace):
         filename=unquote(self.headers.get("X-File-Name","导入音频"))[:150]
         with tempfile.TemporaryDirectory(dir=workspace.data) as folder:
             path=Path(folder)/"upload.wav"
@@ -528,7 +932,7 @@ class Preview(BaseHTTPRequestHandler):
                 raise ValueError("参考音频请选 1 至 12 秒的 WAV")
             with workspace.lock:
                 workspace.ensure_idle()
-                return workspace.commit(path,{"name":"导入 WAV","text":filename})
+                return workspace.commit(path,{"name":"导入音频","text":filename})
 
     def log_message(self, format_string, *args):
         LOG.info(format_string,*args)
@@ -543,7 +947,7 @@ def main():
     args=parser.parse_args()
     if args.check:
         assert page_html().count('id="phoneApp"')==1
-        for name in ("app.js","app.css","reference.js","voice-input.js","phone-dialog.js","phone-dialog.css","ui.ttf"):
+        for name in ("app.js","app.css","production.js","reference.js","voice-input.js","phone-dialog.js","phone-dialog.css","ui.ttf"):
             assert (UI/name).is_file(), name
         print("正式 WebView 资源和统一手机框入口检查通过")
         return
@@ -561,12 +965,21 @@ def main():
     try:
         local_deps=Path(os.environ.get("JISHENG_PREVIEW_PYTHON_PATH") or
                        Path(os.environ.get("ANDROID_HOME","D:/X86/AndroidSDK")).parent/"AndroidData/Jisheng/lite-dev/testpackages")
-        workspace=Workspace(args.data,args.python_path or (local_deps if local_deps.is_dir() else None))
-        with ThreadingHTTPServer(("127.0.0.1",args.port),Preview) as server:
+        python_path=args.python_path or (local_deps if local_deps.is_dir() else None)
+        workspace=Workspace(args.data,python_path)
+        with tempfile.TemporaryDirectory(prefix="jisheng-demo-") as folder, ThreadingHTTPServer(("127.0.0.1",args.port),Preview) as server:
+            server.demo_lock=threading.Lock()
+            server.demo_dir=folder
+            server.demo=None
+            server.python_path=python_path
             server.workspace=workspace
-            LOG.info("开发页启动，端口=%d，同源入口=%s，轻量引擎=%s",args.port,UI,workspace.engine)
+            LOG.info("开发页启动，端口=%d，同源入口=%s，转录组件=%s",args.port,UI,workspace.engine)
             print(f"http://127.0.0.1:{args.port}/",flush=True)
-            server.serve_forever()
+            try:
+                server.serve_forever()
+            finally:
+                with workspace.lock:
+                    workspace.release_model()
     except KeyboardInterrupt:
         pass
     except Exception:

@@ -1,56 +1,73 @@
-# 即声配音 Android
+# 即声 Android
 
 独立安装包在 [dist](dist/) 中，面向 64 位 ARM 安卓手机，最低 Android 9。无联网权限，不连接原网页和电脑端服务。手机和电脑分别保存台词、录音和历史。
 
 ## 开始配音
 
-1. 安装 APK，进入「配音」，粘贴台词。换行或句末标点分段，每个任务最多 1500 字、100 段。
-2. 选择音色和朗读节奏，点「生成整段配音」。轻量模式的预设用于调整合成语速。播放保持原速，生成后不自动播放。
-3. 在「作品」播放、导出、裁剪或转录。点「更多」可以加载设置、分析峰值和均方根电平、复制台词或删除作品。裁剪另存副本。
-4. 「导入 WAV」支持单声道或双声道的 16 位 PCM WAV，最多 100 MB。中文转录目前最长 2 分钟。因未开启云备份，卸载或清除数据前请先导出需要保留的作品。
+1. 进入「配音」，粘贴台词或导入 TXT（最多 64 KB），点「分句编辑」逐句校对。换行或句末标点分段，每个任务最多 1500 字、100 段。
+2. 首次使用点「导入模型」导入 DotTTS MeanFlow。选择音色后，点「加载模型」。按钮显示耗时和预估进度，期间仍可编辑台词。等按钮变为「生成整段配音」再点一次。加载不会创建作品。MeanFlow 空闲 3 分钟或切换到其他模型时会释放，之后可重新加载，无需再次导入。
+3. 在「生成的配音」试听成品。想调整语气或语速时，点作品上的「更多」→「编辑」，或在底部「声音编辑」页点「从作品选」或「导入音频」。
+4. 四个页面生成的音频都列在生成按钮下方。点「详细信息」查看当前类别的参数，点「作品」或「全部作品」查看全部音频。按配音、音色设计、声音克隆、声音编辑或素材筛选，可搜索台词、音色和文件名，按时间或时长排序。点卡片展开导出、裁剪和作品操作。导入、录制、裁剪及合并的音频归入「素材」，裁剪另存副本。
+5. 「导入音频」支持 16 位 PCM WAV，以及设备能够解码的 MP3、M4A 等常见音频。其他格式导入时会转换成 WAV，时长最多 2 分钟。浏览器预览对需转换的文件另有 4 MB 限制。中文转录目前最长 2 分钟。因未开启云备份，卸载或清除数据前请先导出需要保留的作品。
 
 ## 手机内存与可选模型
 
-默认使用 [Kokoro 中文版](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) 与 [Zipformer Small CTC](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01)，模型和配套文件分别约 129 MB、26 MB。采用 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.1)。只运行一个模型任务。
+配音只用 DotTTS MeanFlow，各段直接拼接，保留模型读出的停顿。「声音编辑」只用 DotTTS Edit，单独导入它即可编辑已有音频。中文转录使用 [Zipformer Small CTC](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01) 和 sherpa-onnx。使用「识别原话」前，在「模型」单独导入 Zipformer。同一时间只运行一个模型任务。
 
-「整段音色 → 设置」管理当前模型的音色。轻量中文默认显示四种音色，可从十二种内置音色中添加。隐藏保留名称与顺序，删除后可重新添加。构建前用 `python dev/prepare_voices.py 原版目录/voices.bin` 从 [sherpa-onnx 原版压缩包](https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2) 重建两组额外音色表。
+「整段音色 → 设置 → 全部音色」管理内置音色和录音音色。默认显示四种内置音色，点「整段音色设置 → 选择内置音色」可从十二种中试听和添加。内置音色使用预先生成的固定参考 WAV 和对应原话（`app/src/main/assets/speakers/`，样本来自原 [Kokoro 中文版](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) 音色）。旧音色库键 `lite` 和 `dots` 分别保存内置编号和录音编号，仅用于兼容已有数据。
+
+在「声音编辑」中选取音频。已有作品会带入台词，导入录音后可填写原话或点「识别原话」再校对。没有分段信息的音频超过 60 秒时会先打开裁剪。保留原台词及有效分段信息的长作品可逐段处理。选择预设、填写语气提示词或调整语速，点「生成新音频」另存结果，原文件保留。
+
+点「配音风格」右侧的齿轮，在「全部风格」拖动左侧手柄排序，或在「隐藏风格」恢复显示。内置风格不能编辑，删除后可在「添加风格」恢复。添加或编辑自定义风格时，语速可拖动或手填，范围为 80% 至 130%。旧版手动调整过的草稿若与内置风格不同，首次打开会保留为「自定义」。「重置」会清空语气提示词并恢复 100% 语速。
 
 ### 录制和保存个人音色
 
-1. 在「整段音色 → 设置」选择「上传音频」「开始录音」或「从作品选」。使用本人或已授权的人声。首次录音会请求麦克风权限，最长录制 60 秒，切到后台会停止录音。
+1. 在「整段音色 → 设置 → 添加音色」选择「上传音频」「开始录音」或「从作品选」。使用本人或已授权的人声。首次录音会请求麦克风权限，最长录制 60 秒，切到后台会停止录音。
 2. 可试听、裁剪、移除和调整顺序。每个音色最多使用 6 段录音，合计 1 至 12 秒。导入和裁剪的音频会单独保留在「作品」，清除编辑内容不会删除这些文件。
-3. 在「参考文本」填写原话，也可导入 TXT 或自动转录后校对。取一个名称，点「保存音色」。可在「我的音色」重新编辑、隐藏或删除。删除音色保留作品，若要删除正在使用的参考录音，请先移除关联音色。
-4. 选中个人音色后，手机优先使用已安装的 DotTTS MeanFlow。未安装时使用 FireRedTTS3，需填写参考文本，每次最多朗读 80 字。浏览器开发页使用本机 FireRedTTS3。个人音色也可从「声音克隆」直接选择。内置音色仍由轻量中文合成。
+3. 在「参考文本」填写原话，也可自动转录后校对。取一个名称，点「保存音色」。可在「全部音色」重新编辑、隐藏或删除。删除音色保留作品，若要删除正在使用的参考录音，请先移除关联音色。
+4. 选择已保存的录音音色后，DotTTS 使用其参考录音及可选原话配音。也可以在「声音克隆」页面选用同一段录音进行 FireRedTTS3 克隆。
 
 ### 音色设计与声音克隆
 
-两个页面共用 [FireRedTTS3 Instruct](https://github.com/FireRedTeam/FireRedTTS3) 的 [Q8_0 文件](https://huggingface.co/audio-cpp/audio.cpp-gguf/blob/d10b30545a7488e023baf7e34833c26a431734d7/FireRedTTS3-Instruct-GGUF/fireredtts3-instruct-q8_0.gguf)，通过 [audio.cpp v0.9.8](https://github.com/0xShug0/audio.cpp/blob/v0.9.8/docs/models/fireredtts3.md) 在 CPU 上运行。手机只需导入这一个文件，模型不随 APK 分发。导入后可在飞行模式使用，无需连接电脑。建议导入前额外留出 4.5 GB 存储空间。
+两个页面共用 [FireRedTTS3 Instruct](https://github.com/FireRedTeam/FireRedTTS3) 的 [Q8_0 文件](https://huggingface.co/audio-cpp/audio.cpp-gguf/blob/d10b30545a7488e023baf7e34833c26a431734d7/FireRedTTS3-Instruct-GGUF/fireredtts3-instruct-q8_0.gguf)，通过 [audio.cpp v0.9.8](https://github.com/0xShug0/audio.cpp/blob/v0.9.8/docs/models/fireredtts3.md) 在 CPU 上运行。也可单独导入 FireRedTTS3 Base 用于克隆。模型不随 APK 分发。导入后可在飞行模式使用，无需连接电脑。建议导入前额外留出 4.5 GB 存储空间。
 
-1. 在「音色设计」选择示例或填写音色描述，输入试听台词，点「生成音色试听」。描述和台词分别传给模型。作品不会自动播放。
-2. 在作品下点「用此音色克隆」，或在「声音克隆」导入本人或已获授权的 WAV。参考录音需 1 至 12 秒，超长音频可在作品页裁剪。已有合成作品会带入原话，导入录音可点「自动转录」并校对。
-3. 输入新台词，点「生成克隆配音」。两种任务的台词都限 80 字，方便短句试听。使用「作品 → 更多」加载原设置。删除参考作品后须重新选择录音。
+1. 在「音色设计」选择音色描述和试听台词，或输入自己的内容。两类预设都支持新增、编辑、置顶和删除，保存在本机。点「生成音色试听」后，可保存为音色或用于克隆。
+2. 在「声音克隆」选择 Instruct 或 Base 和目标语言。可录音、导入音频、从作品或已存音色选择。请使用本人或已获授权的录音。点「组合录音」可裁剪、排序和合并试听，最多 6 段、总长 1 至 12 秒。已选音频可点「编辑录音」继续调整。
+3. 在「声音克隆」页填写录音原话，或自动转录中文后校对，最多 260 字。输入新台词，点「生成克隆配音」。音色设计和声音克隆每次最多 80 字。音色设计页可从配音页带入台词，超过 80 字时可选句。
+4. 比较两款克隆模型时，只切换模型并再次生成。参考录音、原话、语言和新台词相同时，点作品旁的「对比试听」可比较原声和不同结果。配音和设计页也可对比相同台词的多次生成。
 
-可选的 [DotTTS](https://github.com/0xShug0/audio.cpp/blob/v0.9.8/docs/models/dots_tts.md) 模块为实验功能，使用手机 CPU。把电脑原有的以下文件复制到手机，在「模型」分别点「从手机导入」。模型导入时会复制到应用私有目录，导入阶段请额外预留存储空间。请保留电脑上的源文件。
+### 导入模型
+
+[DotTTS](https://github.com/0xShug0/audio.cpp/blob/v0.9.8/docs/models/dots_tts.md) 配音使用手机 CPU。配音和声音编辑可分别导入所需模型。把所需的 .gguf 文件存到手机，在「模型」找到对应的模型，点「选择模型文件」。DotTTS Edit 有独立的模型卡片。也可选「扫描模型文件夹」，授权后在目录及子目录中查找当前模型，选中后点「导入此模型」。导入过程中按已读字节显示进度，校验通过后文件保存在应用私有目录，导入阶段请额外预留存储空间。请保留电脑上的源文件。
 
 | 文件 | 大小 | 用途 |
 | --- | ---: | --- |
 | fireredtts3-instruct-q8_0.gguf | 4.15 GB | 音色设计、声音克隆，独立于 DotTTS |
-| dots-tts-mf-q8_0.gguf | 2.97 GB | MeanFlow 原声合成、参考音色克隆 |
-| dots-tts-edit-q8_0.gguf | 2.96 GB | 在原声上分步编辑语气和语速，需要 MeanFlow |
+| fireredtts3-base-q8_0.gguf | 4.18 GB | 声音克隆 |
+| dots-tts-mf-q8_0.gguf | 2.97 GB | 整段配音（内置及录音音色） |
+| dots-tts-edit-q8_0.gguf | 2.96 GB | 独立调整已有作品或导入音频的语气和语速 |
+| zipformer-zh-small-int8.onnx | 26 MB | 识别录音原话 |
 
-应用按文件大小和 SHA-256 只接受表中的三个 Q8 文件。选中 MeanFlow 后可直接导入 1 至 12 秒参考 WAV，或从作品中选择。若要使用电脑端的个人音色，请在手机上选择相同的参考音频，并将参考录音原话填入文本框。个人音色和电脑台词没有打入 APK。
+APK 不含模型权重。应用按文件大小和 SHA-256 校验上表中的文件。Zipformer 原始文件名为 `model.int8.onnx`，可直接选择；文件夹扫描时请命名为 `zipformer-zh-small-int8.onnx`。在「添加音色」中可直接导入 1 至 12 秒参考 WAV，或从作品中选择。若要使用电脑端的个人音色，请在手机上选择相同的参考音频，并将参考录音原话填入文本框。
 
-单模型文件限制为 8,000,000,000 字节。运行时占用另算。启动前要求可用内存达到系统低内存阈值加上 4.5 GB（DotTTS）或 5.5 GB（FireRedTTS3，保守预留值）。先释放原声模型，再加载编辑模型。独立进程每 2 秒检查系统低内存标记与常驻内存，检测到低内存或进程达到 7.4 GB 时停止。采样保护无法保证瞬时峰值，尚需真机验证，内存有限优先使用轻量中文。
+单模型文件限制为 8,000,000,000 字节。运行时占用另算。启动前要求可用内存达到系统低内存阈值加上 4.5 GB（DotTTS）或 5.5 GB（FireRedTTS3，保守预留值）。先释放原声模型，再加载编辑模型。独立进程每 2 秒检查系统低内存标记与常驻内存，检测到低内存或进程达到 7.4 GB 时停止。采样保护无法保证瞬时峰值，尚需真机验证。
 
 ## 本地构建与验证
 
 运行 `启动手机开发页.cmd` 后打开 [手机开发页](http://127.0.0.1:17894/)。统一手机框来自「安卓通用 UI 浏览」的同文档模板。手机内的控件可直接操作和批注。APK 与浏览器均加载 `app/src/main/assets/web`，保存前端文件后刷新页面即可检查改动。运行 `启动手机开发页.cmd --check` 可检查入口文件。
 
-浏览器端通过回环服务运行轻量中文配音和转录，使用 APK 携带的相同 ONNX 模型。电脑上安装 `sherpa-onnx==2.0.1` 和 `numpy` 即可运行，也可用 `JISHENG_PREVIEW_PYTHON_PATH` 指向已有环境。开发作品保存在本机用户应用数据的 `Jisheng/Development`。手机端使用 Android 本地引擎和设备里的作品目录，DotTTS 安装、克隆和语气编辑在安卓端操作。手机 APK 无联网权限。
+在开发页选「无模型」，点配音页的「导入模型」，可以试用两条路径。
 
-Android 的主界面只从本地 HTTPS 资源映射加载，消息通道绑定到该界面。开发服务的 `POST /api/state` 返回草稿、作品和任务编号，`POST /api/start` 接受 `{kind:"tts",data:{text,voice,speed,pause}}` 或 `{kind:"asr",data:{id}}`，`POST /api/job` 按 `{id}` 查询进度。这些接口只接受开发页同源请求。
+- 「选择模型文件」打开模拟手机的文件管理器。在「下载 / 模型」点 `dots-tts-mf-q8_0.gguf` 即可模拟导入 MeanFlow。
+- 「扫描模型文件夹」打开目录选择器。进入「下载 / 模型」，点「使用此文件夹」再点「允许」。取消授权会留在当前目录。扫描包含子目录，找到当前模型后可点「导入此模型」。侧栏默认开启「每次扫描前重新授权」，关闭后可复用已授权目录，结果页也可以重新选目录。
 
-手机开发页另支持 `{kind:"design",data:{text,description}}` 和 `{kind:"clone",data:{text,refId,transcript}}`。开发服务从本机共享模型仓库读取 `fireredtts3-instruct-gguf-q8`，通过创作工坊现有 audio.cpp v0.9.8 CPU 程序生成。开发工具和大模型均不进入 APK。缺少文件时不会改用轻量音色。运行 `python -X utf8 tests/check_web.py --studio` 可追加实际合成、导入与转录检查。开发服务的运行、错误日志分别在 `logs/normal.log` 和 `logs/error.log`。共用控件见 [通用组件说明](通用组件说明.md)。
+「模拟数据」中的声音编辑用原音频模拟生成和保存流程，切回「本机数据」可试听真实编辑效果。页面用虚拟文件模拟导入。当前标签页分别保存本机数据预览和模拟数据预览的导入状态。选「模拟数据」还可导入示例 TXT、WAV 或另存作品，另存的 WAV 保存在当前浏览器的 IndexedDB。其他应用预览可复用「安卓通用UI浏览」模板中的「文件操作」示例。
+
+浏览器开发页通过本机 audio.cpp 运行 DotTTS，读取创作工坊 `TTS模型/dots.tts/` 里的两个 Q8 文件。中文转录和音频处理需要 `sherpa-onnx==2.0.1` 和 `numpy`，可用 `JISHENG_PREVIEW_PYTHON_PATH` 指向已有环境。开发作品保存在本机用户应用数据的 `Jisheng/Development`。手机 APK 无联网权限。
+
+Android 的主界面只从本地 HTTPS 资源映射加载，消息通道绑定到该界面。开发服务的 `POST /api/state` 返回草稿、作品和任务编号，`POST /api/start` 接受加载 `{kind:"load",data:{}}`、配音 `{kind:"tts",data:{text,voice,loadId}}`、声音编辑 `{kind:"edit",data:{sourceId,text,style,speed}}` 或转录 `{kind:"asr",data:{id}}`，`POST /api/job` 按 `{id}` 查询进度。这些接口只接受开发页同源请求。
+
+手机开发页另支持 `{kind:"design",data:{text,description}}` 和 `{kind:"clone",data:{text,refId,transcript,language,cloneModel}}`。克隆的 `cloneModel` 可以为 `instruct` 或 `base`，旧草稿默认 Instruct。开发服务直接使用共享模型仓库中的 Instruct 和创作工坊中的 Base，通过创作工坊现有 audio.cpp v0.9.8 CPU 程序生成。开发工具和大模型均不进入 APK。缺少文件时提示对应模型未就绪。运行 `python -X utf8 tests/check_web.py --ui-only` 可快速检查四个页面的交互。运行 `python -X utf8 tests/check_web.py --studio` 可追加实际合成、导入与转录检查。`python -X utf8 tests/check_mobile_flows.py` 使用临时目录和测试音频检查窄屏、预设和录音复用，无需加载大模型。开发服务的运行、错误日志分别在 `logs/normal.log` 和 `logs/error.log`。共用控件见 [通用组件说明](通用组件说明.md)。
 
 用 PowerShell 7 执行 `./build.ps1`，首次没有缓存时加 `-Online`。使用 Android SDK 36、Build Tools 36.0.0、JDK 17 以上、Gradle 9.4.1。脚本在当前 Windows 账户的本地应用数据目录中单独保管签名，覆盖安装时需要沿用原签名。仓库附有已编译 ARM64 库，可用 `native/build-audiocpp.ps1` 和 `native/build-jni.ps1` 依次重建。
 

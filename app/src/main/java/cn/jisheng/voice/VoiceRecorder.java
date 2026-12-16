@@ -15,13 +15,17 @@ import java.util.function.Consumer;
 
 /** One foreground microphone session. Only the capture thread owns the audio device. */
 final class VoiceRecorder {
-    private static final int MAX_SECONDS = 60;
+    private final int maxSeconds;
     private volatile boolean stopped;
     private Thread worker;
     private IOException failure;
     private short[] pcm;
     private int rate;
     private int count;
+
+    VoiceRecorder(int maxSeconds) {
+        this.maxSeconds = maxSeconds;
+    }
 
     void start(Context context,Consumer<IOException> ready) {
         worker = new Thread(()->capture(context,ready),"voice-input");
@@ -60,7 +64,7 @@ final class VoiceRecorder {
         boolean started = false;
         try {
             mic = open(context);
-            pcm = new short[rate * MAX_SECONDS];
+            pcm = new short[rate * maxSeconds];
             if (stopped) throw new IOException("已取消录音");
             mic.startRecording();
             if (mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)
@@ -68,7 +72,7 @@ final class VoiceRecorder {
             started = true;
             ready.accept(null);
             long last = SystemClock.elapsedRealtime();
-            long deadline = last + MAX_SECONDS * 1000L;
+            long deadline = last + maxSeconds * 1000L;
             while (!stopped && count<pcm.length && SystemClock.elapsedRealtime()<deadline) {
                 int n = mic.read(pcm,count,Math.min(rate/20,pcm.length-count),AudioRecord.READ_NON_BLOCKING);
                 if (n<0) throw new IOException("麦克风连接已中断，请重新录音");

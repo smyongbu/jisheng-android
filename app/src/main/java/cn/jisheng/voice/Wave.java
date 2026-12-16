@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.List;
 
 /** Streaming little-endian PCM16 WAV reader and writer. All offsets are in frames or bytes. */
@@ -132,25 +133,51 @@ public final class Wave {
         }
     }
 
-    public static void join(List<File> parts, File output, int pauseMs) throws IOException {
+    private static long pauseFrames(int pauseMs, int rate) {
+        return (pauseMs * (long) rate + 500) / 1000;
+    }
+
+    /** Return the length of each segment in frames, excluding inserted silence. */
+    public static List<Long> join(List<File> parts, File output, int pauseMs) throws IOException {
         if (parts.isEmpty() || pauseMs < 0 || pauseMs > 60000) throw new IOException("片段或停顿设置无效");
+        List<Long> lengths = new ArrayList<>(parts.size());
         Header first;
         try (RandomAccessFile in = new RandomAccessFile(parts.get(0), "r")) { first = new Header(in); }
         save(output, first.channels, first.rate, out -> {
-            long pause = (pauseMs * (long) first.rate + 500) / 1000 * first.stride;
+            long pause = pauseFrames(pauseMs, first.rate) * first.stride;
             byte[] buf = new byte[BUFFER], silence = new byte[BUFFER];
-            boolean hasAudio = false;
             for (File part : parts) {
                 try (RandomAccessFile in = new RandomAccessFile(part, "r")) {
                     Header h = new Header(in);
                     if (h.rate != first.rate || h.channels != first.channels)
                         throw new IOException("片段采样率或声道数不同");
-                    if (hasAudio) copy(null, out, silence, pause);
+                    if (!lengths.isEmpty()) copy(null, out, silence, pause);
                     copy(in, out, buf, h.frames * h.stride);
-                    hasAudio = true;
+                    lengths.add(h.frames);
                 }
             }
         });
+        return lengths;
+    }
+
+    /** Restore exact segment boundaries from a joined WAV, without millisecond rounding. */
+    static boolean splitForEdit(File input, List<File> parts, long[] lengths) throws IOException {
+        if (lengths.length!=parts.size() || lengths.length==0 || lengths.length>100) return false;
+        try (RandomAccessFile in = new RandomAccessFile(input, "r")) {
+            Header h = new Header(in);
+            long total = 0;
+            for (long n : lengths) {
+                if (n<=0 || n>60L*h.rate) return false;
+                total+=n;
+            }
+            if (total!=h.frames) return false;
+            byte[] buf = new byte[BUFFER];
+            for (int i=0;i<lengths.length;i++) {
+                long bytes = lengths[i]*h.stride;
+                save(parts.get(i), h.channels, h.rate, out -> copy(in, out, buf, bytes));
+            }
+            return true;
+        }
     }
 
     public static void trim(File input, File output, long startMs, long endMs) throws IOException {

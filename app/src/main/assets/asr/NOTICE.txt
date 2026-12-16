@@ -1,0 +1,14 @@
+Zipformer Small CTC (Mandarin Chinese, INT8), 2025-04-01
+Publisher: csukuangfj / sherpa-onnx
+License: Apache License 2.0 (see LICENSE.txt)
+
+Model card and license:
+https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01
+Documentation:
+https://k2-fsa.github.io/sherpa/onnx/pretrained_models/online-ctc/zipformer-ctc-models.html
+Upstream release:
+https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01.tar.bz2
+
+Two unchanged files from this archive (SHA-256):
+68c9c943840f7d9cf3e8a4970ba50f404feb5277f611fa82b7e72267786fa84a  model.int8.onnx
+6fed8c6c248516f38e7faa19404b57413e8ce259f1cbc1fa4aebc86eac32fdfd  tokens.txt

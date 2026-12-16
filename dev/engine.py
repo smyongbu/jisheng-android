@@ -1,7 +1,6 @@
 """Desktop development adapter for the same bundled ONNX models."""
 import json
 import os
-import re
 import sys
 import wave
 from pathlib import Path
@@ -48,54 +47,6 @@ def join_reference(output, sources):
     if not target <= len(samples) <= 12*target:
         raise ValueError("合并后的参考音频需为 1 至 12 秒")
     save_pcm(output,samples[:,None],target)
-
-
-def script_segments(script):
-    for line in script.splitlines():
-        for part in re.split(r"(?<=[。！？!?；;])", line):
-            part = part.strip()
-            while part:
-                end = min(42, len(part))
-                if len(part) > 42:
-                    for index in range(41, 20, -1):
-                        if part[index] in "，、,：: ":
-                            end = index + 1
-                            break
-                if re.search(r"\w", part[:end]):
-                    yield part[:end].strip()
-                part = part[end:].strip()
-
-
-def synthesize(settings, output):
-    model = Path("lite")
-    bank, speaker = divmod(settings["voice"], 4)
-    voices = "voices.bin" if bank == 0 else f"voices-{bank}.bin"
-    kokoro = sherpa.OfflineTtsKokoroModelConfig(
-        model=str(model / "model.int8.onnx"), voices=str(model / voices),
-        tokens=str(model / "tokens.txt"),
-        lexicon=",".join(str(model / f"lexicon-{lang}.txt") for lang in ("zh", "us-en")),
-    )
-    config = sherpa.OfflineTtsConfig(
-        model=sherpa.OfflineTtsModelConfig(kokoro=kokoro, num_threads=3),
-        rule_fsts=",".join(str(model / f"{rule}-zh.fst") for rule in ("phone", "date", "number")),
-        max_num_sentences=1,
-    )
-    tts = sherpa.OfflineTts(config)
-    lines = list(script_segments(settings["text"]))
-    if not 0 < len(lines) <= 100:
-        raise ValueError("请输入可朗读的台词，每次最多 100 段")
-    pause = bytes(round(tts.sample_rate * settings["pause"] / 1000) * 2)
-    with wave.open(str(output), "wb") as sound:
-        sound.setparams((1, 2, tts.sample_rate, 0, "NONE", "not compressed"))
-        for index, line in enumerate(lines):
-            print(f"正在配音  {index + 1} / {len(lines)}", file=sys.stderr, flush=True)
-            result = tts.generate(line, sid=speaker, speed=settings["speed"] / 100)
-            values = np.asarray(result.samples)
-            if not len(values) or not np.isfinite(values).all():
-                raise ValueError("模型未返回有效音频")
-            if index:
-                sound.writeframesraw(pause)
-            sound.writeframesraw(np.clip(np.rint(values * 32768), -32768, 32767).astype("<i2").tobytes())
 
 
 def transcribe(filename):
@@ -149,10 +100,7 @@ if __name__ == "__main__":
         # Kaldi's Windows file reader needs ASCII paths. Python handles the Unicode workspace.
         os.chdir(ASSETS)
         command, path = sys.argv[1:3]
-        if command == "tts":
-            synthesize(json.loads(Path(path).read_text(encoding="utf-8")), Path(sys.argv[3]))
-            result = {}
-        elif command == "asr":
+        if command == "asr":
             result = {"text":transcribe(path)}
         elif command == "joinReference":
             join_reference(path,sys.argv[3:])

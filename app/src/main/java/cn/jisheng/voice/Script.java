@@ -4,6 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class Script {
+    static final String[] VOICES = {
+        "女声 1", "女声 2", "男声 1", "男声 2",
+        "女声 3", "女声 4", "男声 3", "男声 4",
+        "女声 5", "女声 6", "男声 5", "男声 6"
+    };
     static final String[] PRESETS = {"自然连贯", "轻快口播", "开箱体验", "科技新品", "好物分享", "沉稳讲解"};
     static final int[] SPEED = {100, 115, 112, 120, 108, 92};
     static final int[] PAUSE = {160, 85, 130, 90, 145, 240};

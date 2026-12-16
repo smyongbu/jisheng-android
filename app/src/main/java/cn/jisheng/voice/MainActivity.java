@@ -14,6 +14,7 @@ import android.view.View;
 import android.view.WindowInsets;
 import android.webkit.*;
 import android.window.OnBackInvokedDispatcher;
+import android.widget.FrameLayout;
 import org.json.*;
 import java.io.*;
 import java.nio.ByteBuffer;
@@ -38,10 +39,16 @@ public final class MainActivity extends Activity {
     private SharedPreferences prefs;
     private int pickerId;
     private String pickerKind;
+    private boolean pickerFolder;
+    private boolean scanOnly;
+    private volatile Uri scannedFile;
+    private volatile int scannedIndex = -1;
     private String exportId;
     private String job;
     private int permissionRequest;
+    private int recordingLimit;
     private boolean resumed;
+    private boolean keyboardVisible;
     private VoiceRecorder recorder;
 
     @Override public void onCreate(Bundle state) {
@@ -50,23 +57,31 @@ public final class MainActivity extends Activity {
         job = prefs.getString("job", "");
         if (state != null) {
             pickerKind = state.getString("picker");
+            pickerFolder = state.getBoolean("pickerFolder");
+            scanOnly = state.getBoolean("scanOnly");
             exportId = state.getString("export");
         }
         web = new WebView(this);
         web.setBackgroundColor(0xff131920);
         getWindow().getDecorView().setSystemUiVisibility(0);
+        FrameLayout content = new FrameLayout(this);
+        content.setBackgroundColor(0xff101218);
+        content.addView(web, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
-            web.setOnApplyWindowInsetsListener((view, insets) -> {
+            content.setOnApplyWindowInsetsListener((view, insets) -> {
+                keyboardVisible = insets.isVisible(WindowInsets.Type.ime());
                 Insets safe = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout()
                         | WindowInsets.Type.ime());
                 view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
-                return insets;
+                return WindowInsets.CONSUMED;
             });
         }
-        setContentView(web);
+        setContentView(content);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
@@ -110,6 +125,7 @@ public final class MainActivity extends Activity {
             switch(path) {
                 case "/ui/index.html": return uiAsset("index.html","text/html");
                 case "/ui/app.js": return uiAsset("app.js","application/javascript");
+                case "/ui/production.js": return uiAsset("production.js","application/javascript");
                 case "/ui/reference.js": return uiAsset("reference.js","application/javascript");
                 case "/ui/voice-input.js": return uiAsset("voice-input.js","application/javascript");
                 case "/ui/phone-dialog.js": return uiAsset("phone-dialog.js","application/javascript");
@@ -117,9 +133,15 @@ public final class MainActivity extends Activity {
                 case "/ui/phone-dialog.css": return uiAsset("phone-dialog.css","text/css");
                 case "/ui/ui.ttf": return uiAsset("ui.ttf","font/ttf");
                 default:
+                    if (path.matches("/speakers/([0-9]|1[01])\\.wav")) {
+                        String name = path.substring(1);
+                        try (android.content.res.AssetFileDescriptor fd = getAssets().openFd(name)) {
+                            return waveResponse(fd.getLength(),range,()->getAssets().open(name));
+                        }
+                    }
                     if (path.matches("/audio/[A-Za-z0-9_-]{1,100}\\.wav")) {
                         File sound = take(path.substring(7,path.length()-4));
-                        return waveResponse(sound,range);
+                        return waveResponse(sound.length(), range, ()->new FileInputStream(sound));
                     }
             }
         } catch(IOException | IllegalArgumentException ignored) {
@@ -141,8 +163,10 @@ public final class MainActivity extends Activity {
                 Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
     }
 
-    private static WebResourceResponse waveResponse(File sound, String range) throws IOException {
-        long full = sound.length(), start = 0, end = full - 1;
+    private interface WaveSource { InputStream open() throws IOException; }
+
+    private static WebResourceResponse waveResponse(long full, String range, WaveSource source) throws IOException {
+        long start = 0, end = full - 1;
         if (range != null) {
             if (!range.matches("bytes=(?:[0-9]{1,12}-[0-9]{0,12}|-[0-9]{1,12})")) return badRange(full);
             String[] limits = range.substring(6).split("-", -1);
@@ -153,8 +177,15 @@ public final class MainActivity extends Activity {
             }
             if (start > end) return badRange(full);
         }
-        FileInputStream input = new FileInputStream(sound);
-        try { input.getChannel().position(start); }
+        InputStream input = source.open();
+        try {
+            long offset = 0;
+            while (offset < start) {
+                long skipped = input.skip(start - offset);
+                if (skipped <= 0) throw new EOFException();
+                offset += skipped;
+            }
+        }
         catch(IOException e) { input.close(); throw e; }
         final long length = end - start + 1;
         InputStream limited = new FilterInputStream(input) {
@@ -203,7 +234,7 @@ public final class MainActivity extends Activity {
     }
 
     private void dispatch(String message) {
-        if (message == null || message.length() > 20_000) return;
+        if (message == null || message.length() > 60_000) return;
         int id = 0;
         try {
             JSONObject call = new JSONObject(message);
@@ -211,16 +242,22 @@ public final class MainActivity extends Activity {
             JSONObject data = call.optJSONObject("payload");
             if (data == null) data = new JSONObject();
             String action = call.getString("action");
+            if (message.length()>20_000 && !"rhythmLibrary".equals(action))
+                throw new IOException("请求大小超出限制");
             switch(action) {
                 case "start": reply(id,start(data),null); break;
                 case "job": reply(id,jobStatus(data.getString("id")),null); break;
                 case "cancel":
                     if (job.isEmpty() || !job.equals(data.getString("id"))) throw new IOException("任务已结束");
-                    startService(new Intent(this,RenderService.class).setAction("cancel").putExtra("job",job));
+                    startService(new Intent(this,RenderService.class).setAction("cancel").putExtra("job",job)
+                            .putExtra("loading","load".equals(prefs.getString("jobKind",""))));
                     reply(id,new JSONObject(),null);
                     break;
+                case "importScanned":
+                    importScanned(id,data);
+                    break;
                 case "pick": pick(id,data); break;
-                case "recordStart": startRecording(id); break;
+                case "recordStart": startRecording(id,data.optInt("maxSeconds",60)); break;
                 case "recordStop": stopRecording(id,data.optBoolean("cancel")); break;
                 case "copy":
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("台词",data.getString("text")));
@@ -245,11 +282,16 @@ public final class MainActivity extends Activity {
     }
 
     private void reply(int id, JSONObject result, Exception error) {
+        postResponse(id,result,error,null);
+    }
+
+    private void postResponse(int id, JSONObject result, Exception error, Integer progress) {
         runOnUiThread(()->{
             if (port == null || isDestroyed() || id <= 0) return;
             try {
                 JSONObject response = new JSONObject().put("id",id);
-                if (error == null) response.put("result",result);
+                if (progress != null) response.put("progress",progress);
+                else if (error == null) response.put("result",result);
                 else {
                     String detail = error.getMessage() == null ? "操作失败" : error.getMessage();
                     response.put("error",detail.substring(0,Math.min(240,detail.length())));
@@ -271,14 +313,20 @@ public final class MainActivity extends Activity {
                         modelList.put(new JSONObject().put("name",Models.NAMES[i]).put("installed",Models.installed(this,i)));
                 }
                 return new JSONObject().put("models",modelList).put("takes",new JSONArray(Library.takes(this)))
-                        .put("speakers",new JSONArray(Arrays.asList(LiteEngine.VOICES)))
+                        .put("speakers",new JSONArray(Arrays.asList(Script.VOICES)))
                         .put("voiceLibrary",Library.read(voiceFile()))
-                        .put("draft",Library.read(draftFile())).put("job",activeJob).put("engine",true);
+                        .put("rhythmLibrary",Library.read(rhythmFile()))
+                        .put("draft",Library.read(draftFile())).put("job",activeJob)
+                        .put("jobKind",prefs.getString("jobKind","")).put("engine",Models.installed(this,Models.ASR));
             case "voiceLibrary":
                 Library.save(voiceFile(),validateVoices(data));
                 return new JSONObject();
+            case "rhythmLibrary":
+                Library.save(rhythmFile(),validateRhythms(data));
+                return new JSONObject();
             case "draft":
                 JSONObject normalized = normalize(data);
+                if (data.has("edit")) normalized.put("edit",editSettings(data.getJSONObject("edit"),false));
                 for (String key : new String[]{"design","clone"}) {
                     JSONObject form=data.optJSONObject(key);
                     if (form!=null) normalized.put(key,studioSettings(key,form,false));
@@ -313,6 +361,7 @@ public final class MainActivity extends Activity {
             case "removeModel":
                 int index = data.getInt("index");
                 if(index < 0 || index >= Models.FILES.length) throw new IOException("无效模型");
+                if (index==0) stopService(new Intent(this,RenderService.class));
                 Files.delete(Models.path(this,index).toPath());
                 return new JSONObject();
             default: throw new IOException("不支持此操作");
@@ -321,6 +370,7 @@ public final class MainActivity extends Activity {
 
     private File draftFile() { return new File(getFilesDir(),"draft.json"); }
     private File voiceFile() { return new File(getFilesDir(),"voices.json"); }
+    private File rhythmFile() { return new File(getFilesDir(),"rhythms.json"); }
 
     JSONObject joinReference(JSONArray ids) throws Exception {
         if (ids.length()<2 || ids.length()>6) throw new IOException("请按顺序选择 2 至 6 段录音");
@@ -344,7 +394,8 @@ public final class MainActivity extends Activity {
         File temp = File.createTempFile("joined",".wav",getCacheDir());
         try {
             Wave.write(temp,Arrays.copyOf(combined,position),rate);
-            JSONObject meta = new JSONObject().put("name","合并录音").put("text","参考录音 · "+clips.length+" 段");
+            JSONObject meta = new JSONObject().put("name","合并录音").put("clips",ids)
+                    .put("text","参考录音 · "+clips.length+" 段");
             Library.commit(this,temp,meta);
             return new JSONObject().put("id",meta.getString("id"));
         } finally { Files.deleteIfExists(temp.toPath()); }
@@ -361,7 +412,7 @@ public final class MainActivity extends Activity {
                 JSONObject item = new JSONObject();
                 Object id;
                 if ("lite".equals(key)) {
-                    id = bounded(row.getInt("id"),0,LiteEngine.VOICES.length-1);
+                    id = bounded(row.getInt("id"),0,Script.VOICES.length-1);
                 } else {
                     String ref = row.getString("id");
                     if (!ref.matches("[A-Za-z0-9_-]{1,100}")) throw new IOException("参考音频编号无效");
@@ -385,14 +436,48 @@ public final class MainActivity extends Activity {
         }
         return library;
     }
-    private static JSONObject normalize(JSONObject data) throws Exception {
+    // JSONObject.getInt silently truncates decimals and wraps long values.
+    private static int rhythmNumber(Object value,int min,int max) throws IOException {
+        if (!(value instanceof Integer || value instanceof Long))
+            throw new IOException("节奏设置需要整数");
+        long number = ((Number)value).longValue();
+        if (number<min || number>max) throw new IOException("节奏设置超出范围");
+        return (int)number;
+    }
+    static JSONObject validateRhythms(JSONObject data) throws Exception {
+        JSONArray rows = data.optJSONArray("rows");
+        if (rows==null || rows.length()>64) throw new IOException("节奏列表无效，最多 64 项");
+        Set<Integer> seen = new HashSet<>();
+        JSONArray result = new JSONArray();
+        for (int i=0; i<rows.length(); i++) {
+            JSONObject row = rows.optJSONObject(i);
+            if (row==null || !(row.opt("hidden") instanceof Boolean))
+                throw new IOException("节奏显示设置无效");
+            int id = rhythmNumber(row.opt("id"),0,Integer.MAX_VALUE);
+            if (!seen.add(id)) throw new IOException("节奏编号重复");
+            JSONObject item = new JSONObject().put("id",id).put("hidden",row.getBoolean("hidden"));
+            if (id>=Script.PRESETS.length) {
+                if (!(row.opt("name") instanceof String) || (row.has("style") && !(row.opt("style") instanceof String)))
+                    throw new IOException("节奏名称或提示词无效");
+                String name = limit(row.getString("name"),20).trim();
+                if (name.codePoints().allMatch(c->Character.isWhitespace(c) || Character.isSpaceChar(c)))
+                    throw new IOException("节奏名称不能为空");
+                item.put("name",name).put("speed",rhythmNumber(row.opt("speed"),80,130))
+                        .put("style",limit(row.optString("style"),80));
+            }
+            result.put(item);
+        }
+        return new JSONObject().put("rows",result);
+    }
+    static JSONObject normalize(JSONObject data) throws Exception {
         return new JSONObject().put("text",limit(data.optString("text"),1500))
-                .put("voice",bounded(data.optInt("voice",0),0,LiteEngine.VOICES.length-1))
+                .put("voice",bounded(data.optInt("voice",0),0,Script.VOICES.length-1))
                 .put("speed",bounded(data.optInt("speed",100),80,130))
-                .put("pause",bounded(data.optInt("pause",160),0,800))
-                .put("preset",bounded(data.optInt("preset",0),-1,Script.PRESETS.length-1))
-                .put("dots",data.optBoolean("dots"))
-                .put("fireVoice",data.optBoolean("fireVoice"))
+                .put("pause",0)
+                .put("useStyle",data.optBoolean("useStyle",true))
+                .put("preset",data.has("preset") ? rhythmNumber(data.opt("preset"),-1,Integer.MAX_VALUE) : 0)
+                .put("dots",true)
+                .put("fireVoice",false)
                 .put("refId",limit(data.optString("refId"),100))
                 .put("transcript",limit(data.optString("transcript"),260))
                 .put("style",limit(data.optString("style"),80));
@@ -400,6 +485,20 @@ public final class MainActivity extends Activity {
     private static String limit(String value,int length) throws IOException {
         if(value.length()>length || value.indexOf('\0')>=0) throw new IOException("输入文字超过限制或含无效字符");
         return value;
+    }
+    static JSONObject editSettings(JSONObject data,boolean render) throws Exception {
+        String source=limit(data.optString("sourceId"),100);
+        String text=limit(data.optString("text"),1500);
+        String style=limit(data.optString("style"),80);
+        int speed=data.has("speed") ? rhythmNumber(data.opt("speed"),80,130) : 100;
+        int preset=data.has("preset") ? rhythmNumber(data.opt("preset"),-1,Integer.MAX_VALUE) : -1;
+        if (render) {
+            if (source.isEmpty()) throw new IOException("请选择要编辑的音频");
+            if (!text.codePoints().anyMatch(Character::isLetterOrDigit)) throw new IOException("请填写音频原话");
+            if (style.trim().isEmpty() && speed==100) throw new IOException("请调整语气或语速");
+        }
+        return new JSONObject().put("kind","edit").put("name","声音编辑").put("sourceId",source)
+                .put("text",text).put("style",style).put("speed",speed).put("preset",preset);
     }
     static JSONObject studioSettings(String kind, JSONObject data, boolean render) throws Exception {
         boolean design="design".equals(kind);
@@ -416,9 +515,14 @@ public final class MainActivity extends Activity {
         } else {
             String ref=limit(data.optString("refId"),100);
             String transcript=limit(data.optString("transcript"),260);
+            String language=limit(data.optString("language","Chinese"),24);
+            if (!language.matches("[A-Za-z]+(?:_[A-Za-z]+)?"))
+                throw new IOException("无效的台词语言或方言");
             if (render && (ref.isEmpty() || transcript.trim().isEmpty()))
                 throw new IOException("请选择参考录音并填写原话");
-            meta.put("refId",ref).put("transcript",transcript);
+            String model = data.optString("cloneModel","instruct");
+            Models.studioModel(model);
+            meta.put("refId",ref).put("transcript",transcript).put("language",language).put("cloneModel",model);
         }
         return meta;
     }
@@ -437,45 +541,52 @@ public final class MainActivity extends Activity {
         String kind = request.getString("kind");
         JSONObject input = request.getJSONObject("data");
         JSONObject meta;
-        if ("asr".equals(kind)) {
+        if ("load".equals(kind)) {
+            if (!Models.installed(this,0)) throw new IOException("请先导入 DotTTS MeanFlow");
+            meta = new JSONObject();
+        } else if ("asr".equals(kind)) {
             String id = input.getString("id");
             take(id);
-            Models.check(this,false);
+            if (!Models.installed(this,Models.ASR)) throw new IOException("请先导入中文识别模型");
             meta = new JSONObject().put("id",id);
+        } else if ("edit".equals(kind)) {
+            meta=editSettings(input,true);
+            take(meta.getString("sourceId"));
+            if (!Models.installed(this,1)) throw new IOException("请先导入 DotTTS Edit");
         } else if ("design".equals(kind) || "clone".equals(kind)) {
             meta=studioSettings(kind,input,true);
-            if (!Models.installed(this,Models.FIRE)) throw new IOException("请先导入 FireRedTTS3 Instruct");
+            int index = Models.studioModel(meta.optString("cloneModel","instruct"));
+            if (!Models.installed(this,index)) throw new IOException("请先导入 " + Models.NAMES[index]);
             if ("clone".equals(kind)) {
-                String label = limit(input.optString("voiceName").trim(),20);
-                if (!label.isEmpty()) meta.put("name",label).put("fireVoice",true);
+                if (!input.optString("voiceName").isEmpty())
+                    throw new IOException("配音已统一使用 DotTTS，请重新打开配音页");
                 long duration=Wave.duration(take(meta.getString("refId")));
                 if (duration<1000 || duration>12000) throw new IOException("请选择 1 至 12 秒的参考录音");
             }
-            Models.check(this,Models.FIRE);
         } else if ("tts".equals(kind)) {
-            meta = normalize(input);
-            if (meta.getBoolean("fireVoice")) throw new IOException("自定义音色请使用声音克隆生成");
+            meta = normalize(input).put("speed",100).put("style","").put("preset",0).put("useStyle",false);
             String script = meta.getString("text");
             if (script.trim().isEmpty() || !script.codePoints().anyMatch(Character::isLetterOrDigit))
                 throw new IOException("请先输入台词");
-            boolean dots = meta.getBoolean("dots");
-            Models.check(this,dots);
+            if (!Models.installed(this,0)) throw new IOException("请先导入 DotTTS MeanFlow");
+            if (input.optString("loadId").isEmpty()) throw new IOException("请先加载模型");
             String refId = meta.getString("refId");
-            boolean reference = dots && !refId.isEmpty();
-            if (dots) {
-                if (!Models.installed(this,0)) throw new IOException("请先导入 MeanFlow");
-                if (!Models.installed(this,1) && (meta.getInt("speed")!=100 || !meta.getString("style").isEmpty()))
-                    throw new IOException("请先导入 DotTTS Edit");
-                if (reference) take(refId);
+            boolean reference = !refId.isEmpty();
+            if (reference) {
+                long duration=Wave.duration(take(refId));
+                if (duration<1000 || duration>12000) throw new IOException("请选择 1 至 12 秒的参考录音");
             }
             String name = limit(input.optString("voiceName").trim(),20);
-            if (name.isEmpty()) name = dots ? (reference?"参考音色":"模型默认") : LiteEngine.VOICES[meta.getInt("voice")];
+            if (name.isEmpty()) name = reference ? "参考音色" : Script.VOICES[meta.getInt("voice")];
             meta.put("reference",reference).put("name",name);
         } else throw new IOException("无效任务");
+        if ("tts".equals(kind)) meta.put("kind","tts");
+        if (!kind.equals("asr")) meta.put("tuning",input.optJSONObject("tuning"));
         job = Library.newId();
-        prefs.edit().putString("job",job).putLong("submitted",System.currentTimeMillis()).apply();
+        prefs.edit().putString("job",job).putString("jobKind",kind).putLong("submitted",System.currentTimeMillis()).apply();
         try {
             startForegroundService(new Intent(this,RenderService.class).setAction(kind).putExtra("job",job)
+                    .putExtra("loadId",input.optString("loadId"))
                     .putExtra("meta",meta.toString()));
             return new JSONObject().put("id",job);
         } catch(Exception e) { clearJob(); throw e; }
@@ -496,7 +607,7 @@ public final class MainActivity extends Activity {
         return new JSONObject().put("state","error").put("info","任务已中断，请检查可用内存后重试");
     }
 
-    private void clearJob() { job = ""; prefs.edit().remove("job").apply(); }
+    private void clearJob() { job = ""; prefs.edit().remove("job").remove("jobKind").apply(); }
 
     private interface Operation { JSONObject run() throws Exception; }
     private void runFile(int id, Operation operation) {
@@ -516,13 +627,16 @@ public final class MainActivity extends Activity {
             case "mf": return 0;
             case "edit": return 1;
             case "fire": return Models.FIRE;
+            case "base": return Models.BASE;
+            case "asr": return Models.ASR;
             default: return -1;
         }
     }
 
-    private void startRecording(int id) throws IOException {
+    private void startRecording(int id,int maxSeconds) throws IOException {
         ensureIdle();
         if (!resumed) throw new IOException("请在应用前台开始录音");
+        recordingLimit=bounded(maxSeconds,1,60);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) {
             openMicrophone(id);
             return;
@@ -543,7 +657,7 @@ public final class MainActivity extends Activity {
 
     private void openMicrophone(int id) {
         permissionRequest = 0;
-        VoiceRecorder session = new VoiceRecorder();
+        VoiceRecorder session = new VoiceRecorder(recordingLimit);
         recorder = session;
         session.start(getApplicationContext(),error->runOnUiThread(()->{
             if (error!=null && recorder==session) recorder = null;
@@ -567,26 +681,44 @@ public final class MainActivity extends Activity {
         runFile(id,()->session.finish(this,cancel));
     }
 
+    private void importScanned(int id, JSONObject data) throws Exception {
+        ensureIdle();
+        int index = modelIndex(data.getString("kind"));
+        Uri file = scannedFile;
+        if (file == null || index < 0 || index != scannedIndex) throw new IOException("请重新扫描模型文件");
+        runFile(id,()->{
+            Models.importModel(this,file,index,progress->postResponse(id,null,null,progress));
+            scannedFile = null;
+            return new JSONObject();
+        });
+    }
+
     private void pick(int id, JSONObject data) throws Exception {
         ensureIdle();
         String kind = data.getString("kind");
+        boolean folder = modelIndex(kind)>=0 && data.optBoolean("folder");
         Intent picker;
         if ("export".equals(kind)) {
             exportId = data.getString("id");
             take(exportId);
             picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("audio/wav")
-                    .putExtra(Intent.EXTRA_TITLE,"即声配音-"+exportId+".wav");
+                    .putExtra(Intent.EXTRA_TITLE,getString(R.string.app_name)+"-"+exportId+".wav");
         } else if (modelIndex(kind)>=0) {
             if (!Models.supportsDots()) throw new IOException("此模型需要 64 位 ARM 手机");
-            picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
+            picker = folder ? new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    : new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*");
         } else if ("wav".equals(kind) || "ref".equals(kind) || "voice".equals(kind)) {
             picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("audio/*");
-        } else if ("txt".equals(kind)) {
+        } else if ("txt".equals(kind) || "script".equals(kind)) {
             picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("text/plain");
         } else throw new IOException("无效文件操作");
+        if (!folder) picker.addCategory(Intent.CATEGORY_OPENABLE);
+        scanOnly = folder && data.optBoolean("scanOnly");
+        scannedFile = null;
+        pickerFolder = folder;
         pickerId = id;
         pickerKind = kind;
-        try { startActivityForResult(picker.addCategory(Intent.CATEGORY_OPENABLE),PICK_FILE); }
+        try { startActivityForResult(picker,PICK_FILE); }
         catch(Exception e) { pickerKind = null; throw e; }
     }
 
@@ -594,6 +726,8 @@ public final class MainActivity extends Activity {
         super.onActivityResult(request,result,data);
         if (request != PICK_FILE || pickerKind == null) return;
         String kind = pickerKind;
+        boolean folder = pickerFolder;
+        boolean scanning = scanOnly;
         String exported = exportId;
         int id = pickerId;
         pickerKind = null;
@@ -609,16 +743,33 @@ public final class MainActivity extends Activity {
                 return new JSONObject();
             }
             if (modelIndex(kind)>=0) {
-                Models.importModel(this,uri,modelIndex(kind),progress->{});
+                int index = modelIndex(kind);
+                Uri file = uri;
+                if (folder) {
+                    postResponse(id,null,null,-1);
+                    file = Models.findInFolder(this,uri,index);
+                    if (scanning) {
+                        scannedIndex = index;
+                        scannedFile = file;
+                        return new JSONObject().put("found",true);
+                    }
+                }
+                Models.importModel(this,file,index,progress->postResponse(id,null,null,progress));
                 return new JSONObject();
             }
-            if ("txt".equals(kind))
-                return new JSONObject().put("text",readTranscript(getContentResolver().openInputStream(uri)));
+            if ("txt".equals(kind) || "script".equals(kind)) {
+                String text = readTextFile(getContentResolver().openInputStream(uri), "script".equals(kind));
+                return new JSONObject().put("text",text);
+            }
             return importWave(uri,kind);
         });
     }
 
     static String readTranscript(InputStream source) throws IOException {
+        return readTextFile(source,false);
+    }
+
+    static String readTextFile(InputStream source, boolean script) throws IOException {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         try (InputStream in = source) {
             if (in==null) throw new IOException("无法打开 TXT 文件");
@@ -648,7 +799,8 @@ public final class MainActivity extends Activity {
         if (text.startsWith("\uFEFF")) text = text.substring(1);
         text = text.replace("\r\n","\n").replace('\r','\n').trim();
         if (text.isEmpty()) throw new IOException("TXT 文件没有文字");
-        if (text.length()>260) throw new IOException("参考文本最多 260 字，请精简后导入");
+        if (text.length() > (script ? 1500 : 260))
+            throw new IOException(script ? "台词最多 1500 字，请精简后导入" : "参考文本最多 260 字，请精简后导入");
         return text;
     }
 
@@ -656,16 +808,16 @@ public final class MainActivity extends Activity {
         File temp = File.createTempFile("import",".wav",getCacheDir());
         try {
             Library.copy(getContentResolver().openInputStream(uri),new FileOutputStream(temp),MAX_WAVE);
-            boolean voice = "voice".equals(kind);
-            long duration = voice ? VoiceImport.prepare(temp) : Wave.duration(temp);
-            if ("ref".equals(kind) && (duration < 1000 || duration > 12000))
+            boolean referenceWav = "ref".equals(kind);
+            long duration = referenceWav ? Wave.duration(temp) : VoiceImport.prepare(temp);
+            if (referenceWav && (duration < 1000 || duration > 12000))
                 throw new IOException("参考音频请选 1 至 12 秒的 WAV");
             String name = "导入音频";
             try(Cursor cursor = getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
                 if (cursor != null && cursor.moveToFirst() && cursor.getString(0) != null) name = cursor.getString(0);
             }
             JSONObject meta = new JSONObject().put("text",name.substring(0,Math.min(name.length(),150)))
-                    .put("name",voice?"导入音频":"导入 WAV");
+                    .put("name",referenceWav?"导入 WAV":"导入音频");
             Library.commit(this,temp,meta);
             return new JSONObject().put("id",meta.getString("id"));
         } finally { Files.deleteIfExists(temp.toPath()); }
@@ -673,6 +825,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putString("picker",pickerKind);
+        out.putBoolean("pickerFolder",pickerFolder);
+        out.putBoolean("scanOnly",scanOnly);
         out.putString("export",exportId);
         super.onSaveInstanceState(out);
     }
@@ -694,6 +848,10 @@ public final class MainActivity extends Activity {
     @android.annotation.SuppressLint("GestureBackNavigation")
     @Override public void onBackPressed() { back(); }
     private void back() {
+        if (Build.VERSION.SDK_INT >= 30 && keyboardVisible) {
+            getWindow().getInsetsController().hide(WindowInsets.Type.ime());
+            return;
+        }
         web.evaluateJavascript("window.jishengCloseDialog && window.jishengCloseDialog()",result->{
             if (!"true".equals(result)) finish();
         });
