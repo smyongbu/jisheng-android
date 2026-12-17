@@ -110,7 +110,7 @@ def submit_tts(page,root,timeout=1250000):
 
 def navigation_check(page,root):
     tabs=root.locator(".voice-nav button")
-    expect(tabs).to_have_text([re.compile("配音$"),"音色设计","声音克隆","声音编辑"])
+    expect(tabs).to_have_text([re.compile("配音$"),"音色设计","声音克隆","配音风格"])
     expect(page.locator("[data-preview-action]")).to_have_count(4)
     for key,name in [("compose","配音"),("design","音色设计"),("clone","声音克隆"),("edit","声音编辑")]:
         page.locator(f'[data-preview-action="{key}"]').click()
