@@ -240,7 +240,8 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     modal("正在录音",panel,footer);
   }
   async function beginRecording(options) {
-    if (recording || host.busy()) throw new Error("请先结束当前任务");
+    if (recording) throw new Error("请先结束当前录音");
+    if (host.busy()) throw new Error("请等待当前文件操作完成");
     stopAudio();
     const rec={...options,options};
     recording=rec;

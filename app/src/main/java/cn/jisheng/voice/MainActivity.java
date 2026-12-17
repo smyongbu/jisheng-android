@@ -654,7 +654,7 @@ public final class MainActivity extends Activity {
     }
 
     private void startRecording(int id,int maxSeconds) throws IOException {
-        ensureIdle();
+        ensureInputAvailable();
         if (!resumed) throw new IOException("请在应用前台开始录音");
         recordingLimit=bounded(maxSeconds,1,60);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) {

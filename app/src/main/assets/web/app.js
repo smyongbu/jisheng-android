@@ -1248,7 +1248,7 @@
   const editor=createReferenceEditor({
     get,make,button,modal,preview,player,stopAudio,dialogStatus,api,fileAction,trim,referenceText,icon:tools.icon,
     get demoFiles(){return previewPath ? usingDemoFiles : null;},
-    upload:uploadWave, refresh:updateState, takes:()=>takes, busy:()=>job || working,
+    upload:uploadWave, refresh:updateState, takes:()=>takes, busy:()=>working,
     transcriptFor:take=>voiceLibrary.dots.find(row=>row.id===take.id)?.transcript ?? referenceText(take),
     back:openVoiceSettings,
     canTranscribe:()=>canTranscribe,
