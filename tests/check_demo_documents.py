@@ -20,7 +20,7 @@ def check(page):
     errors = []
     page.on("filechooser", lambda picker: native.append(picker))
     page.on("pageerror", lambda error: errors.append(error))
-    expect(phone.locator("#compose-takes .task-empty")).to_be_visible()
+    expect(phone.locator("#compose-takes [data-take-id]").first).to_be_visible()
     before = phone.locator("#script").input_value()
     phone.locator("#import-script").click()
     expect(picker.get_by_role("button", name="参考录音.wav")).to_be_disabled()

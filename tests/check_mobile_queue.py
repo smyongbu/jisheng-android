@@ -39,9 +39,9 @@ class QueueDemo(DemoWorkspace):
 
 
 def check_touch_scroll(page, root):
-    """The task list scrolls with the form, leaving the bottom navigation in place."""
+    """The full list scrolls under a fixed page header."""
     body = root.locator(".voice-content")
-    nav = root.locator(".voice-nav")
+    nav = root.locator(".voice-header")
     top = nav.bounding_box()["y"]
     bounds = body.bounding_box()
     assert body.evaluate("el => el.scrollHeight > el.clientHeight")
@@ -93,7 +93,7 @@ def check(page, demo):
         return result["result"]["id"]
 
     def row(job_id):
-        return queue.locator(f'[data-job-id="{job_id}"]')
+        return root.locator("#inline-queue").locator(f'[data-job-id="{job_id}"]')
 
     def check_layout():
         inspection = root.evaluate(INSPECT)
@@ -108,9 +108,18 @@ def check(page, demo):
     expect(root.locator("#works-badge")).to_be_hidden()
     for key in ("design", "clone", "edit", "compose"):
         root.locator(f'[data-page="{key}"]').tap()
-        expect(root.locator(f"#{key}-takes .voice-title h2")).to_have_text("任务列表")
-        expect(queue.locator(".task-empty")).to_be_visible()
-        expect(queue.locator("[data-take-id], button, details")).to_have_count(0)
+        expect(root.locator(f"#{key}-takes .voice-title h2")).to_have_text("最近作品")
+        expect(queue.locator("[data-take-id]")).to_have_count(0 if key=="edit" else 2)
+        if key=="edit":
+            expect(queue.locator(".task-empty")).to_be_visible()
+        check_layout()
+        root.locator("#open-tasks").tap()
+        expect(root.locator("#page-title")).to_have_text("任务列表")
+        expect(root.locator("#tasks-summary")).to_have_text("暂无任务")
+        expect(root.locator(".voice-nav")).to_be_hidden()
+        expect(run).to_be_hidden()
+        root.locator("#section-back").tap()
+        expect(root.locator(f"#{key}-page")).to_be_visible()
     assert abs(run.bounding_box()["width"] - queue.bounding_box()["width"]) < 1
     check_layout()
     script.fill("冷启动配音。")
@@ -144,12 +153,15 @@ def check(page, demo):
     root.locator("#design-text").fill("失败后继续。")
     failed = submit("design")
     root.locator('[data-page="clone"]').tap()
-    expect(inline.locator("[data-job-id]")).to_have_count(4)
+    expect(inline.locator("[data-job-id]")).to_have_count(2)
+    expect(queue.locator("[data-take-id]")).to_have_count(1)
+    expect(root.locator("#tasks-badge")).to_have_text("4")
     expect(root.locator("#clone-asr")).to_be_disabled()
     root.locator("#clone-text").fill("接着生成克隆。")
     clone = submit("clone")
     root.locator('[data-page="edit"]').tap()
-    expect(inline.locator("[data-job-id]")).to_have_count(5)
+    expect(inline.locator("[data-job-id]")).to_have_count(3)
+    expect(root.locator("#tasks-badge")).to_have_text("5")
     expect(root.locator("#works-badge")).to_have_text("1")
     root.locator("#choose-edit").tap()
     root.get_by_role("button", name="选择此音频", exact=True).first.tap()
@@ -170,12 +182,20 @@ def check(page, demo):
     expect(run).to_have_text("提交任务")
     order = [first, design, failed, clone, edit, last]
     rows = inline.locator("[data-job-id]")
+    expect(rows).to_have_count(2)
+    expect(root.locator("#tasks-badge")).to_have_text("8")
+    expect(row(removed)).to_contain_text("排队第 7 项")
+    expect(row(active)).to_have_attribute("data-state","running")
+    expect(queue.locator("[data-take-id]")).to_have_count(1)
+    queue.get_by_role("button",name="全部任务").tap()
+    expect(root.locator("#tasks-summary")).to_have_text("1 项进行中 · 7 项等待中")
+    expect(root.locator("#tasks-page [data-take-id]")).to_have_count(0)
     expect(rows).to_have_count(len(order)+2)
     assert rows.evaluate_all("rows => rows.map(r=>r.dataset.jobId)") == [active, *order, removed]
     assert demo.started == [cold, active]
     expect(dialog).to_be_hidden()
     expect(row(active)).to_have_attribute("data-state", "running")
-    waiting = queue.locator('[data-state="waiting"]')
+    waiting = inline.locator('[data-state="waiting"]')
     expect(waiting).to_have_count(len(order)+1)
     assert waiting.evaluate_all("rows => rows.map(r=>r.dataset.jobId)") == order + [removed]
     check_layout()
@@ -185,8 +205,10 @@ def check(page, demo):
     expect(row(active)).to_have_attribute("data-state", "running")
     row(active).get_by_role("button", name="取消", exact=True).tap()
     expect(root.locator("#inline-queue")).to_be_hidden(timeout=12000)
-    expect(queue.locator(".task-empty")).to_be_visible()
-    expect(queue.locator("[data-job-id], [data-take-id], details")).to_have_count(0)
+    expect(root.locator("#tasks-summary")).to_have_text("暂无任务")
+    expect(root.locator("#tasks-page [data-job-id], #tasks-page [data-take-id]")).to_have_count(0)
+    root.locator("#section-back").tap()
+    expect(root.locator("#tasks-badge")).to_be_hidden()
     ended = {item["id"]: item for item in demo.state()["recent"]}
     assert demo.started == [cold, active, *order], demo.started
     for key in (active, removed):
@@ -222,9 +244,8 @@ def check(page, demo):
     expect(run).to_have_text("提交任务")
     expect(inline.locator("[data-job-id]")).to_have_count(0)
     expect(badge).to_have_text("4")
-    root.locator("#open-works").tap()
-    cards.first.get_by_role("button", name="播放", exact=True).tap()
-    root.locator("#section-back").tap()
+    queue.locator("[data-take-id]").first.get_by_role("button", name="播放", exact=True).tap()
+    expect(queue.locator("[data-take-id]").first.locator(".take-new")).to_have_count(0)
     expect(badge).to_have_text("3")
     open_demo()
     expect(badge).to_have_text("3")
@@ -270,8 +291,9 @@ def check(page, demo):
     assert [item["text"] for item in batch] == lines
     expect(dialog).to_be_hidden()
     expect(badge).to_have_text("3")
-    expect(queue.locator(".task-empty")).to_be_visible()
-    expect(queue.locator("[data-take-id]")).to_have_count(0)
+    expect(queue.locator("[data-take-id]")).to_have_count(3)
+    expect(queue.locator(".take-title")).to_have_text(lines[::-1])
+    expect(queue.locator(".take-new")).to_have_count(3)
     root.locator("#open-works").tap()
     expect(root.locator("#takes .take-new")).to_have_count(3)
     expect(script).to_have_value(original)
@@ -326,6 +348,9 @@ def check_inline_queue(page, demo):
     line = "写好一段新台词，选中等待中的任务，直接编辑它。"
     source = submit(line)
     removed = submit("待移除的台词。")
+    expect(inline.locator("[data-job-id]")).to_have_count(2)
+    expect(row(removed)).to_contain_text("排队第 2 项")
+    root.locator("#open-tasks").tap()
     expect(row(active)).to_have_attribute("data-state", "running")
     expect(row(source)).to_have_attribute("data-state", "waiting")
     inspection = root.evaluate(INSPECT)
@@ -360,7 +385,7 @@ def check_inline_queue(page, demo):
     assert edited["kind"] == "edit" and edited["sourceId"] == original["id"] and edited["speed"] == 96
     root.locator('[data-page="compose"]').tap()
     expect(script).to_have_value("待移除的台词。")
-    expect(root.locator("#compose-takes [data-take-id]")).to_have_count(0)
+    expect(root.locator("#compose-takes [data-take-id]").first).to_have_attribute("data-take-id",original["id"])
     root.locator("#open-works").tap()
     root.locator('[data-scope="compose"]').tap()
     expect(root.locator("#takes .take-title").filter(has_text=line)).to_have_count(1)
@@ -379,7 +404,7 @@ def check_queued_edit(page, demo):
     text = root.locator("#edit-text")
 
     def row(job_id):
-        return queue.locator(f'[data-job-id="{job_id}"]')
+        return root.locator("#inline-queue").locator(f'[data-job-id="{job_id}"]')
 
     def check_layout():
         inspection = root.evaluate(INSPECT)
@@ -419,6 +444,7 @@ def check_queued_edit(page, demo):
     jobs = response.value.json()["result"]["queue"]
     active, failed, source, other = (item["id"] for item in jobs)
     assert demo.started_tts.wait(5)
+    root.locator("#open-tasks").tap()
     expect(row(active)).to_have_attribute("data-state", "running")
     expect(row(source)).to_have_attribute("data-state", "waiting")
     expect(row(source).get_by_role("button", name="声音编辑", exact=True)).to_be_visible()
@@ -426,6 +452,7 @@ def check_queued_edit(page, demo):
     row(active).get_by_role("button", name="声音编辑", exact=True).tap()
     check_layout()
     cancelled_edit = add_edit(active, lines[0], 86)
+    root.locator("#open-tasks").tap()
     expect(row(cancelled_edit)).to_contain_text("等待原音频")
     row(failed).get_by_role("button", name="声音编辑", exact=True).tap()
     failed_edit = add_edit(failed, lines[1], 89)
@@ -448,14 +475,17 @@ def check_queued_edit(page, demo):
     last = response.value.json()["result"]["id"]
     root.locator('[data-page="edit"]').tap()
     expect(text).to_have_js_property("readOnly", True)
+    root.locator("#open-tasks").tap()
     for job in (cancelled_edit, failed_edit, edit):
         expect(row(job)).to_have_attribute("data-state", "waiting")
         expect(row(job)).to_contain_text("等待原音频")
     check_layout()
     row(active).get_by_role("button", name="取消", exact=True).tap()
     expect(root.locator("#inline-queue")).to_be_hidden(timeout=12000)
-    expect(queue.locator(".task-empty")).to_be_visible()
-    expect(queue.locator("[data-job-id], [data-take-id], details")).to_have_count(0)
+    expect(root.locator("#tasks-summary")).to_have_text("暂无任务")
+    expect(root.locator("#tasks-page [data-job-id], #tasks-page [data-take-id]")).to_have_count(0)
+    root.locator("#section-back").tap()
+    expect(root.locator("#tasks-badge")).to_be_hidden()
     ended = {item["id"]: item for item in demo.state()["recent"]}
     assert ended[active]["state"] == "cancelled"
     assert ended[failed]["state"] == "error"
@@ -483,7 +513,7 @@ def check_queued_edit(page, demo):
     data = response.value.request.post_data_json["data"]
     assert data["sourceId"] == target["id"] and not data.get("sourceJobId")
     expect(root.locator("#works-badge")).to_have_text("5")
-    expect(queue.locator("[data-take-id]")).to_have_count(0)
+    expect(queue.locator("[data-take-id]")).to_have_count(2)
     root.locator("#open-works").tap()
     root.locator('[data-scope="edit"]').tap()
     expect(root.locator("#takes .take-new")).to_have_count(2)

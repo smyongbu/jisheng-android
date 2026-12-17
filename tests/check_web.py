@@ -102,7 +102,7 @@ def submit_tts(page,root,timeout=1250000):
     status=page.request.post(response.url.removesuffix("start")+"job",data={"id":job_id},
                              headers={"Origin":page.evaluate("location.origin")}).json()["result"]
     assert status["state"]=="ok", status
-    expect(root.locator("#compose-takes [data-take-id]")).to_have_count(0)
+    expect(root.locator("#compose-takes [data-take-id]").first).to_have_attribute("data-take-id",status["takeId"])
     expect(open_works(root,"compose").first).to_have_attribute("data-take-id",status["takeId"])
     root.locator("#section-back").click()
     return request["data"]
@@ -563,7 +563,7 @@ def studio_check(page,url):
     def play_and_check(key,kind):
         expect(root.locator("#inline-queue")).to_be_visible()
         expect(root.locator("#inline-queue")).to_be_hidden(timeout=930000)
-        expect(root.locator(f"#{key}-takes [data-take-id]")).to_have_count(0)
+        expect(root.locator(f"#{key}-takes [data-take-id]").first).to_contain_text(kind)
         card=open_works(root,key).first
         expect(card).to_contain_text(kind)
         card.get_by_role("button",name="播放",exact=True).click()

@@ -413,12 +413,15 @@ body.app-window{margin:0;background:#101218}
   flex:1;min-height:40px;padding:4px;background:transparent;border:0;border-radius:10px;color:var(--muted);font-size:.92rem;
 }
 #phoneApp .ref-tabs button[aria-pressed=true]{background:#23413c;color:var(--green);font-weight:500}
-#phoneApp #open-works{position:relative}
-#phoneApp #works-badge{
+#phoneApp :is(#open-tasks,#open-works){position:relative}
+#phoneApp :is(#tasks-badge,#works-badge){
   position:absolute;top:-8px;right:-6px;min-width:18px;line-height:18px;padding:0 5px;
   border-radius:12px;background:var(--primary);color:#291308;font-size:.75rem;
   font-variant-numeric:tabular-nums;font-weight:500;box-shadow:0 0 0 2px var(--bg);
 }
+#phoneApp #tasks-badge{background:var(--green);color:var(--bg)}
+#phoneApp #tasks-summary{margin:16px 0 12px}
+#phoneApp #tasks-summary.task-empty{margin-top:30px}
 #phoneApp #works-unread{
   display:flex;align-items:center;justify-content:space-between;gap:8px;margin:-5px 0 -8px;
   color:var(--sunset);font-size:.87rem;
@@ -606,7 +609,9 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .ref-recorder-actions .voice-primary svg{fill:currentColor}
 
 #phoneApp .voice-page .voice-dock{margin-top:18px;padding:0}
-#phoneApp .inline-takes{display:grid;gap:12px;margin-top:23px;border-top:1px solid #ffffff12;padding-top:14px}
+#phoneApp .inline-takes,#phoneApp #recent-takes{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+#phoneApp #recent-takes .voice-card{margin-top:0}
+#phoneApp .inline-takes{margin-top:23px;border-top:1px solid #ffffff12;padding-top:14px}
 #phoneApp .voice-card[data-take-id]{padding:14px 14px 6px;border-color:var(--rule)}
 #phoneApp .voice-card .take-title{line-height:1.55;font-size:1rem;margin-top:8px}
 #phoneApp .take-line{display:flex;align-items:center;gap:6px;font-size:.83rem;color:var(--blue)}
@@ -739,7 +744,8 @@ body.app-window{margin:0;background:#101218}
   #phoneApp .voice-content{padding-inline:12px}
   #phoneApp .voice-header{gap:5px}
   #phoneApp .voice-header h1{font-size:1.23rem}
-  #phoneApp .voice-header .voice-link{font-size:.86rem}
+  #phoneApp .voice-header .voice-link{font-size:.86rem;min-width:44px;justify-content:center}
+  #phoneApp :is(#open-tasks,#open-works,#open-models) svg{display:none}
   #phoneApp .clone-config button{padding-inline:8px}
   #phoneApp .script-tools{margin-inline:9px;column-gap:8px}
   #phoneApp .script-tools button{font-size:.82rem;gap:3px}

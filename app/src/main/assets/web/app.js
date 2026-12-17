@@ -29,7 +29,7 @@
     ["新闻播报","成年女声，吐字清晰有力，标准普通话，节奏稳定。"],
     ["故事讲述","中年男声，声音温暖醇厚，语速舒缓，句尾自然停顿。"]
   ];
-  const titles = {compose:"即声",design:"音色设计",clone:"声音克隆",edit:"声音编辑",works:"我的作品",models:"本地模型"};
+  const titles = {compose:"即声",design:"音色设计",clone:"声音克隆",edit:"声音编辑",tasks:"任务列表",works:"我的作品",models:"本地模型"};
   const modelFiles = [
     {kind:"mf", shortName:"MeanFlow", file:"dots-tts-mf-q8_0.gguf", size:"2.97 GB", memory:"4.5 GB",
       purpose:"用于整段配音，支持内置和自定义音色。"},
@@ -256,21 +256,54 @@
     if (edit.sourceJobId && (data.recent || activeTasks.some(t=>t.id===edit.sourceJobId))) syncEditSource();
     if (dialog.open && get("edit-job-list")) refreshEditJobs();
   }
-  const taskEmpty=make("p","暂无任务","task-empty");
+  const recentLimit=3;
+  const recentByPage=new Map();
+  const recentList=make("section",undefined,"inline-takes");
+  const recentHeading=make("div",undefined,"voice-title");
+  const allTasks=button("全部任务",()=>showPage("tasks"),"voice-link");
+  recentHeading.append(make("h2","最近作品"),allTasks);
+  const recentWorks=make("div");
+  recentWorks.id="recent-takes";
+  const recentEmpty=make("p","暂无任务或作品","task-empty");
   const inlineQueue=make("section");
   inlineQueue.id="inline-queue";
   inlineQueue.setAttribute("aria-label","进行中和等待中的任务");
-  const taskList=make("section",undefined,"inline-takes");
-  const taskHeading=make("div",undefined,"voice-title");
-  taskHeading.append(make("h2","任务列表"));
-  taskList.append(taskHeading,inlineQueue,taskEmpty);
+  recentList.append(recentHeading,inlineQueue,recentWorks,recentEmpty);
 
   function updateQueueEntry() {
-    if (!taskList.isConnected) return;
     const tasks=recognizing() ? [] : activeTasks;
-    inlineQueue.hidden=!tasks.length;
-    taskEmpty.hidden=!!tasks.length;
-    renderQueue(inlineQueue,tasks);
+    const count=tasks.length;
+    const badge=get("tasks-badge");
+    badge.hidden=!count;
+    badge.textContent=count ? String(count) : "";
+    get("open-tasks").setAttribute("aria-label",count ? "任务，"+count+" 项未完成" : "任务");
+    inlineQueue.hidden=!count;
+    if (page==="tasks") {
+      const summary=get("tasks-summary");
+      summary.textContent=count ? "1 项进行中 · "+(count-1)+" 项等待中" : "暂无任务";
+      summary.classList.toggle("task-empty",!count);
+      renderQueue(inlineQueue,tasks);
+      return;
+    }
+    if (!mainPages.includes(page)) return;
+    // Keep room for one finished work even during a long batch.
+    if (!recentByPage.has(page)) {
+      const sorted=takes.filter(t=>takeSection(t)===page).sort(workOrders[0].compare);
+      recentByPage.set(page,sorted.slice(0,recentLimit));
+    }
+    const works=recentByPage.get(page);
+    const shown=Math.min(count,recentLimit-(works.length ? 1 : 0));
+    allTasks.hidden=count<=shown;
+    renderQueue(inlineQueue,tasks,shown);
+    recentEmpty.hidden=!!(count || works.length);
+    recentWorks.hidden=!works.length;
+    const visible=works.slice(0,recentLimit-shown);
+    const cards=new Map([...recentWorks.children].map(card=>[card.dataset.takeId,card]));
+    if (cards.size===visible.length && visible.every((t,i)=>recentWorks.children[i].dataset.takeId===t.id)) return;
+    if (activePlayer && recentWorks.contains(activePlayer.play) &&
+        !visible.some(t=>cards.get(t.id)?.contains(activePlayer.play))) stopAudio();
+    recentWorks.replaceChildren();
+    appendTakeCards(recentWorks,visible,cards);
   }
   function updateJobButton() {
     const run=get("generate");
@@ -319,7 +352,7 @@
     if (dialog.open) dialog.close();
     stopAudio();
     page = next;
-    const nested = next==="works" || next==="models";
+    const nested = !mainPages.includes(next);
     section = nested ? parent : next;
     referencePick = pickFor;
     workScope = scope;
@@ -332,17 +365,20 @@
     }
     get("page-title").textContent = referencePick==="edit" ? "选择要编辑的音频" : referencePick ? "选择参考录音" : titles[next];
     root.querySelector(".voice-logo").hidden = nested;
-    get("open-works").hidden = get("open-models").hidden = nested;
+    get("open-tasks").hidden = get("open-works").hidden = get("open-models").hidden = nested;
     get("section-back").hidden = !nested;
     const navigation = root.querySelector(".voice-nav");
     const dock = root.querySelector(".voice-dock");
     get("takes").replaceChildren();
+    recentWorks.replaceChildren();
     if (nested) {
-      taskList.remove();
+      recentList.remove();
+      if (next==="tasks") get("tasks-page").append(inlineQueue);
       navigation.before(dock);
     } else {
-      taskList.id=next+"-takes";
-      get(next+"-page").append(dock,taskList);
+      recentList.id=next+"-takes";
+      recentWorks.before(inlineQueue);
+      get(next+"-page").append(dock,recentList);
     }
     navigation.hidden = nested;
     get("import-wave").hidden = next !== "works" || !!referencePick;
@@ -772,6 +808,7 @@
     localModels = data.models;
     syncModels();
     takes = data.takes;
+    recentByPage.clear();
     syncUnread();
     return data;
   }
@@ -978,6 +1015,10 @@
       list.append(empty);
       return;
     }
+    appendTakeCards(list,visible,cards,picking);
+    paintUnread();
+  }
+  function appendTakeCards(list,visible,cards,picking=false) {
     const today=new Date().toDateString();
     for (const take of visible) {
       if (cards && cards.has(take.id)) {
@@ -1050,7 +1091,6 @@
       }
       list.append(card);
     }
-    paintUnread();
   }
   function modal(title,...items) {
     get("dialog-title").textContent = title;
@@ -1564,7 +1604,8 @@
       if (edit.sourceId===take.id) { clearEditSource();queueSave();if (page==="edit") paintEdit(); }
       if (page==="compose") paintCompose();
       if (isStudio(page)) paintStudio();
-      paintWorks(); status("作品已删除");
+      if (page==="works") paintWorks();
+      status("作品已删除");
     });
   }
   async function trim(take,returnToEditor,limit=12000) {
@@ -1973,7 +2014,7 @@
     } else row.append(remove);
     return row;
   }
-  function renderQueue(list,items) {
+  function renderQueue(list,items,limit=items.length) {
     // Keep existing controls under the user's finger while the engine updates progress.
     const rows=new Map([...list.children].map(el=>[el.dataset.key,el]));
     let index=0;
@@ -1996,11 +2037,13 @@
       const stage=first.info?.replace(/ · 本机 CPU(?: · \d+ 秒)?$/, "") || "正在准备…";
       entry(first,"running",stage);
       const positions=new Map(items.map((t,i)=>[t.id,i]));
-      items.slice(1).forEach((item,i)=>{
+      // Keep the running job and newest submissions, with their real queue positions.
+      const start=1+Math.max(0,items.length-limit);
+      items.slice(start).forEach((item,i)=>{
         const source=positions.get(item.sourceJobId);
         entry(item,"waiting",item.sourceJobId
           ? "等待原音频"+(source>0 ? " · 来源排第 "+source+" 项" : " · 生成中")
-          : "排队第 "+(i+1)+" 项");
+          : "排队第 "+(start+i)+" 项");
       });
     }
     while (list.children.length>index) list.lastElementChild.remove();
@@ -2405,6 +2448,7 @@
     stopAudio();
     paintWorks();
   };
+  attach("open-tasks",()=>showPage("tasks"));
   attach("open-works",()=>showPage("works"));
   attach("mark-read",()=>markViewed(get("takes").querySelectorAll("[data-take-id]")));
   attach("open-models",()=>showPage("models"));

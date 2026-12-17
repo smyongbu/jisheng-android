@@ -23,6 +23,7 @@
       <path stroke="none" fill="#709aff" d="M34 5c.5 2.8 1.2 3.5 3.8 4-2.6.5-3.3 1.2-3.8 4-.5-2.8-1.2-3.5-3.8-4 2.6-.5 3.3-1.2 3.8-4Z"/>
 </svg></span>
         <h1 id="page-title">即声</h1>
+        <button id="open-tasks" type="button" class="voice-link" aria-controls="tasks-page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></svg>任务<span id="tasks-badge" hidden></span></button>
         <button id="open-works" type="button" class="voice-link" aria-controls="works-page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2-3h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 12v3m4-5v7m4-5v3"/></svg>作品<span id="works-badge" hidden></span></button>
         <button id="open-models" type="button" class="voice-link" aria-controls="models-page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>模型</button>
         <button id="import-wave" type="button" class="voice-link" hidden>导入音频</button>
@@ -189,6 +190,9 @@
             <label class="edit-speed-number"><input type="number" inputmode="numeric" aria-label="语速百分比" id="edit-percent" value="100" min="80" max="130" required>%</label>
           </div>
         </section>
+      </main>
+      <main id="tasks-page" class="voice-page" hidden>
+        <p id="tasks-summary"></p>
       </main>
       <main id="works-page" class="voice-page" hidden>
         <div id="section-scope" role="group" aria-label="作品分类">

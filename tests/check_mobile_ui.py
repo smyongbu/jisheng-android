@@ -270,7 +270,7 @@ class Tour:
             assert editor.evaluate("el=>el.scrollHeight===el.clientHeight"), "单段参考音频需要滚动"
         self.close()
         self.view("13-inline",root.locator("#compose-takes"))
-        expect(root.locator("#compose-takes .task-empty")).to_be_visible()
+        expect(root.locator("#compose-takes [data-take-id]").first).to_be_visible()
         root.locator("#open-works").tap()
         root.locator('[data-scope="compose"]').tap()
         card = root.locator("#takes [data-take-id]").first
