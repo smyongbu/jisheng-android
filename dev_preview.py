@@ -910,7 +910,7 @@ class DemoWorkspace(Workspace):
             self.sample(voice,dict(draft,kind="tts",name=VOICES[voice]))
         save_json(data/"draft.json",dict(draft,design=design,clone=clone))
         save_json(data/"voices.json",dict(
-            lite=[dict(id=i,name=name,hidden=False) for i,name in enumerate(VOICES)],
+            lite=[dict(id=i,name=name,hidden=False) for i,name in enumerate(VOICES[:4])],
             dots=[dict(id=ref["id"],name="清亮旁白",transcript=self.line,hidden=False)]))
 
     def sample(self, speaker, meta):

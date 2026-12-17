@@ -7,7 +7,7 @@
   let previewPath = previewFrame?.dataset.previewSource==="demo" ? "/demo" : "";
   let settingsPrefix = previewPath ? "demo." : "";
   let speakers = [];
-  const fixedVoiceCount = 4;
+  const defaultVoiceCount = 4;
   let voiceLibrary = {lite:[], dots:[]};
   let savingLibrary = false;
   let rhythms = [];
@@ -833,7 +833,7 @@
     supportsQueuedEdit = data.supportsQueuedEdit===true;
     Object.assign(studio,freshStudio());
     speakers = data.speakers || ["女声 1", "女声 2", "男声 1", "男声 2"];
-    voiceLibrary.lite = data.voiceLibrary?.lite ?? speakers.map((name,id)=>({id,name,hidden:false}));
+    voiceLibrary.lite = data.voiceLibrary?.lite ?? speakers.slice(0,defaultVoiceCount).map((name,id)=>({id,name,hidden:false}));
     voiceLibrary.dots = (data.voiceLibrary?.dots || []).filter(row=>takes.some(t=>t.id===row.id));
     const {design,clone,edit:savedEdit,...compose}=data.draft;
     draft = composeDraft(compose);
@@ -1379,7 +1379,7 @@
       group.dataset.library=key;
       rows.forEach((row,index)=>{
         const rhythm=key==="rhythm";
-        const builtIn=rhythm ? !!builtInRhythms[row.id] : key==="lite" && row.id<fixedVoiceCount;
+        const builtIn=rhythm ? !!builtInRhythms[row.id] : key==="lite" && row.id<defaultVoiceCount;
         const selectedId=rhythm ? edit.preset : selectedVoiceId();
         const current=row.id===selectedId;
         const line=make("div",undefined,"voice-library-row");

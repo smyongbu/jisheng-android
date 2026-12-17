@@ -25,7 +25,7 @@
 
 配音只用 DotTTS MeanFlow，各段直接拼接，保留模型读出的停顿。「声音编辑」只用 DotTTS Edit，单独导入它即可编辑已有音频。中文转录使用 [Zipformer Small CTC](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01) 和 sherpa-onnx。使用「识别原话」前，在「模型」单独导入 Zipformer。同一时间只运行一个模型任务。
 
-「整段音色 → 设置 → 全部音色」管理内置音色和录音音色。首次使用默认显示全部十二种内置音色。可在设置中隐藏不常用的音色，删除后可通过「选择内置音色」重新添加。内置音色使用预先生成的固定参考 WAV 和对应原话（`app/src/main/assets/speakers/`，样本来自原 [Kokoro 中文版](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) 音色）。旧音色库键 `lite` 和 `dots` 分别保存内置编号和录音编号，仅用于兼容已有数据。
+「整段音色 → 设置 → 全部音色」管理内置音色和录音音色。默认显示四种内置音色，点「整段音色设置 → 选择内置音色」可从十二种中试听和添加。内置音色使用预先生成的固定参考 WAV 和对应原话（`app/src/main/assets/speakers/`，样本来自原 [Kokoro 中文版](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) 音色）。旧音色库键 `lite` 和 `dots` 分别保存内置编号和录音编号，仅用于兼容已有数据。
 
 在「声音编辑」中选取音频。已有作品会带入台词，导入录音后可填写原话或点「识别原话」再校对。没有分段信息的音频超过 60 秒时会先打开裁剪。保留原台词及有效分段信息的长作品可逐段处理。选择预设、填写语气提示词或调整语速，点「提交任务」另存结果，原文件保留。
 
