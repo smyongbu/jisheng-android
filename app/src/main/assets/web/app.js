@@ -256,16 +256,27 @@
     if (edit.sourceJobId && (data.recent || activeTasks.some(t=>t.id===edit.sourceJobId))) syncEditSource();
     if (dialog.open && get("edit-job-list")) refreshEditJobs();
   }
+  const taskEmpty=make("p","暂无任务","task-empty");
+  const inlineQueue=make("section");
+  inlineQueue.id="inline-queue";
+  inlineQueue.setAttribute("aria-label","进行中和等待中的任务");
+  const incomplete=make("details",undefined,"incomplete-tasks");
+  const incompleteTitle=make("summary");
+  const incompleteRows=make("div");
+  incomplete.append(incompleteTitle,incompleteRows);
+
   function updateQueueEntry() {
-    const count=get("queue-count");
-    count.textContent=activeTasks.length;
-    count.hidden=!job;
-    get("open-queue").hidden=recognizing() || (!job && !mainPages.includes(page));
-    const inline=get("inline-queue");
-    inline.hidden=!job || recognizing() || !mainPages.includes(page);
-    if (inline.hidden) inline.replaceChildren();
-    else renderQueue(inline);
-    if (dialog.open && get("task-queue")) renderQueue();
+    if (!inlineQueue.isConnected) return;
+    const running=job && !recognizing();
+    inlineQueue.hidden=!running;
+    renderQueue(inlineQueue,running ? activeTasks : []);
+    const issues=recentTasks.filter(item=>item.state!=="ok");
+    incomplete.hidden=!issues.length;
+    const label="未完成记录 · "+issues.length;
+    if (incompleteTitle.textContent!==label) incompleteTitle.textContent=label;
+    renderQueue(incompleteRows,issues,true);
+    taskEmpty.hidden=!!running || !!issues.length ||
+      takes.some(take=>takeSection(take)===page);
   }
   function updateJobButton() {
     const run=get("generate");
@@ -278,6 +289,7 @@
     const recognitionAvailable = canTranscribe || !!models[asrIndex];
     get("edit-asr").disabled=working || !!job || !edit.sourceId || !recognitionAvailable;
     get("choose-queued-edit").hidden=!supportsQueuedEdit;
+    get("open-batch").disabled=working || exclusive;
     for (const field of get("edit-page").querySelectorAll(":scope > .form-section")) field.inert=exclusive;
     get("clone-asr").disabled=working || !!job || !studio.clone.refId || !recognitionAvailable;
     updateQueueEntry();
@@ -353,7 +365,11 @@
     if (next==="compose") paintCompose();
     if (next==="edit") paintEdit();
     if (!nested) paintWorks(true);
-    if (next === "works") paintWorks();
+    if (next === "works") {
+      paintWorks();
+      const opened=get("takes").querySelector(".take-details[open]");
+      if (opened) markViewed([opened.closest("[data-take-id]")]);
+    }
     if (next === "models") paintModels();
     updateJobButton();
   }
@@ -551,7 +567,7 @@
   }
   async function chooseQueuedEdit(item,control) {
     if (control.disabled) return;
-    const list=control.closest("#edit-job-list, #task-queue, #inline-queue");
+    const list=control.closest("#edit-job-list, #inline-queue");
     const origin=page;
     const stillHere=()=>list.isConnected && (list.id==="inline-queue" ? !dialog.open && page===origin : dialog.open);
     control.disabled=true;
@@ -610,7 +626,7 @@
       list.append(make("p","暂无可选任务。提交配音后，就能在这里提前设置声音编辑。"),
         button("去配音",()=>showPage("compose"),"voice-primary"));
     }
-    modal("从队列选",list);
+    modal("从任务选",list);
     refreshEditJobs();
   }
   function selectEditSource(take) {
@@ -722,12 +738,60 @@
     else modal("编辑风格",fields,footer);
     dialog.scrollTop=0;
   }
+  // Only store IDs. Existing audio is the initial baseline for each library.
+  let unread=new Set();
+  const readKey=()=>settingsPrefix+"voice.viewed";
+  const sessionViewed=new Map();
+  function saveViewed() {
+    const viewed=takes.filter(t=>takeSection(t)!=="material" && !unread.has(t.id)).map(t=>t.id);
+    const key=readKey();
+    try {
+      localStorage.setItem(key,JSON.stringify(viewed));
+      sessionViewed.delete(key);
+    } catch { sessionViewed.set(key,viewed); }
+  }
+  function syncUnread() {
+    const generated=takes.filter(t=>takeSection(t)!=="material");
+    let viewed=sessionViewed.get(readKey());
+    try { viewed??=JSON.parse(localStorage.getItem(readKey())); } catch {}
+    const known=new Set(Array.isArray(viewed) ? viewed : []);
+    // Restarting the preview service creates an entirely new sample library.
+    const reset=previewPath && known.size && !generated.some(t=>known.has(t.id)) && !generated.some(t=>unread.has(t.id));
+    unread=new Set(Array.isArray(viewed) && !reset ? generated.filter(t=>!known.has(t.id)).map(t=>t.id) : []);
+    if (!Array.isArray(viewed) || reset || known.size!==generated.length-unread.size) saveViewed();
+    paintUnread();
+  }
+  function paintUnread() {
+    const badge=get("works-badge");
+    badge.hidden=!unread.size;
+    badge.textContent=unread.size ? String(unread.size) : "";
+    get("open-works").setAttribute("aria-label",unread.size ? "作品，"+unread.size+" 条未查看" : "作品");
+    if (page!=="works") return;
+    const count=get("takes").querySelectorAll(".take-new").length;
+    get("works-unread").hidden=!count || !!referencePick;
+    get("unread-count").textContent=count+" 条未查看";
+    get("mark-read").textContent=count===unread.size ? "全部标为已读" : "当前结果标为已读";
+  }
+  function markViewed(cards) {
+    let changed=false;
+    for (const card of cards) {
+      if (!unread.delete(card.dataset.takeId)) continue;
+      card.querySelector(".take-new")?.remove();
+      changed=true;
+    }
+    if (changed) {
+      saveViewed();
+      paintUnread();
+    }
+  }
+
   async function updateState(data) {
     data ??= await api("state");
     canTranscribe = !!data.engine;
     localModels = data.models;
     syncModels();
     takes = data.takes;
+    syncUnread();
     return data;
   }
   async function initialize(state) {
@@ -909,17 +973,18 @@
     if (picking && picking!=="edit") list.append(make("p","请选择 1 至 12 秒的音频作为参考音色。"));
     const visible=inline ? takes.filter(take=>takeSection(take)===page) : libraryResults();
     if (inline) {
-      list.hidden = !visible.length;
-      if (!visible.length) return;
+      list.hidden = false;
       const heading = make("div",undefined,"voice-title");
       const actions = make("div",undefined,"compose-takes-actions");
       actions.append(button("全部作品",()=>showPage("works")),
                      button("详细信息",()=>showPage("works",{scope:page,details:true})));
-      const names={compose:"生成的配音",design:"设计试听",clone:"克隆配音",edit:"编辑结果"};
-      heading.append(make("h2",names[page]),actions);
-      list.append(heading);
+      heading.append(make("h2","任务列表"),actions);
+      list.append(heading,inlineQueue,incomplete,taskEmpty);
+      updateQueueEntry();
+      if (!visible.length) return;
     }
     if (!visible.length) {
+      paintUnread();
       const query=get("works-query").value.trim();
       const empty = make("section",undefined,"voice-card voice-empty");
       empty.append(tools.icon(query ? "search" : "works"));
@@ -971,6 +1036,12 @@
       const category=group==="compose" ? "voice" : group==="material" ? "file" : group;
       card.dataset.kind=category;
       line.append(tools.icon(category),meta,timestamp);
+      if (unread.has(take.id)) {
+        const marker=make("span","新","take-new");
+        marker.setAttribute("aria-label","未查看");
+        timestamp.before(marker);
+        card.addEventListener("click",()=>markViewed([card]),{once:true});
+      }
       card.append(line,title);
       if (hasStyleChanges(take)) {
         const settings=make("p",editSummary(take),"take-description");
@@ -1016,6 +1087,7 @@
       }
       list.append(card);
     }
+    if (!inline) paintUnread();
   }
   function modal(title,...items) {
     get("dialog-title").textContent = title;
@@ -1906,11 +1978,11 @@
       list.append(card);
     }
   }
-  function taskRow(item,state,inline) {
+  function taskRow(item,state) {
     const row=make("section",undefined,"task-row");
     row.dataset.jobId=item.id;
     row.dataset.state=state;
-    const selectable=inline && canEditTask(item);
+    const selectable=(state==="running" || state==="waiting") && canEditTask(item);
     const body=selectable ? button("",()=>chooseQueuedEdit(item,body),"task-select") : row;
     if (selectable) {
       body.setAttribute("aria-label","选择"+taskLabel(item)+"进行声音编辑，"+item.text);
@@ -1931,23 +2003,16 @@
           remove.disabled=false;
         }
       });
-      if (canEditTask(item)) {
+      if (selectable) {
         const actions=make("div",undefined,"task-actions");
         const follow=button("声音编辑",()=>chooseQueuedEdit(item,follow),"task-follow");
         actions.append(follow,remove);
         row.append(actions);
       } else row.append(remove);
-    } else if (state==="ok" && takes.some(t=>t.id===item.takeId)) {
-      row.append(button("查看",()=>{
-        showPage("works");
-        const card=[...get("takes").children].find(node=>node.dataset.takeId===item.takeId);
-        card?.scrollIntoView({block:"center"});
-      }));
     }
     return row;
   }
-  function renderQueue(list=get("task-queue")) {
-    const inline=list.id==="inline-queue";
+  function renderQueue(list,items,history=false) {
     // Keep existing controls under the user's finger while the engine updates progress.
     const rows=new Map([...list.children].map(el=>[el.dataset.key,el]));
     let index=0;
@@ -1958,54 +2023,32 @@
       index++;
       return node;
     }
-    function heading(key,text) {
-      const h=place(key,()=>make("h3"));
-      if (h.textContent!==text) h.textContent=text;
-    }
     function entry(item,state,detail) {
       const key=state+"-"+item.id;
-      const row=place(key,()=>taskRow(item,state,inline));
-      row.classList.toggle("task-selected",inline && page==="edit" && edit.sourceJobId===item.id);
+      const row=place(key,()=>taskRow(item,state));
+      row.classList.toggle("task-selected",!history && page==="edit" && edit.sourceJobId===item.id);
       const text=row.querySelector(".task-status");
       if (text.textContent!==detail) text.textContent=detail;
     }
-    if (activeTasks.length) {
-      if (!inline) heading("current","进行中");
-      const first=activeTasks[0];
+    if (history) {
+      for (const item of items) {
+        const detail=item.state==="cancelled" ? "已取消"
+          : item.state==="skipped" ? item.info || "已跳过" : "失败 · "+item.info;
+        entry(item,item.state,detail);
+      }
+    } else if (items.length) {
+      const first=items[0];
       const stage=first.info?.replace(/ · 本机 CPU(?: · \d+ 秒)?$/, "") || "正在准备…";
       entry(first,"running",stage);
-      if (!inline && activeTasks.length>1) heading("pending","等待中 · "+(activeTasks.length-1));
-      const positions=new Map(activeTasks.map((t,i)=>[t.id,i]));
-      activeTasks.slice(1).forEach((item,i)=>{
+      const positions=new Map(items.map((t,i)=>[t.id,i]));
+      items.slice(1).forEach((item,i)=>{
         const source=positions.get(item.sourceJobId);
         entry(item,"waiting",item.sourceJobId
           ? "等待原音频"+(source>0 ? " · 来源排第 "+source+" 项" : " · 生成中")
           : "排队第 "+(i+1)+" 项");
       });
     }
-    if (!inline && recentTasks.length) {
-      heading("recent","最近任务");
-      for (const item of recentTasks) {
-        const detail=item.state==="ok" ? "已完成" : item.state==="cancelled" ? "已取消"
-          : item.state==="skipped" ? item.info || "已跳过" : "失败 · "+item.info;
-        entry(item,item.state,detail);
-      }
-    }
-    if (!index && !inline) place("empty",()=>make("p","暂无任务","queue-empty"));
     while (list.children.length>index) list.lastElementChild.remove();
-  }
-  function openQueue() {
-    const list=make("div");
-    list.id="task-queue";
-    if (page==="compose") {
-      const footer=make("div",undefined,"ref-footer ref-single-action");
-      const batch=button("批量配音",openBatch,"voice-primary");
-      batch.id="open-batch";
-      footer.append(batch);
-      modal("任务队列",list,footer);
-    } else modal("任务队列",list);
-    renderQueue();
-    pollJob();
   }
   function composeRequest(text) {
     const voiceName=currentVoices().find(row=>row.id===selectedVoiceId())?.name || "";
@@ -2014,7 +2057,7 @@
   function openBatch() {
     if (!models[0]) throw new Error("需要 64 位 ARM 手机");
     if (!models[0].installed) {
-      if (job) throw new Error("请在队列完成后导入 MeanFlow");
+      if (job) throw new Error("请在任务完成后导入 MeanFlow");
       return showModelImport(0);
     }
     if (preview && !localModels[0]?.installed) throw new Error("本机缺少配音模型，请切换到模拟数据");
@@ -2031,14 +2074,17 @@
     label.append(area);
     fields.append(voice,label,count);
     const actions=make("div",undefined,"ref-footer");
-    const back=button("返回",openQueue);
+    const back=button("取消",()=>dialog.close());
     const submit=button("",async ()=>{
       const texts=validate();
       if (submit.disabled || working) return;
       back.disabled=submit.disabled=area.readOnly=true;
       try {
         const submitted=await startJob("tts",composeRequest(""),{texts});
-        if (submitted && dialog.open && area.isConnected) openQueue();
+        if (submitted && dialog.open && area.isConnected) {
+          dialog.close();
+          get("generate").scrollIntoView({block:"center"});
+        }
       } finally {
         area.readOnly=back.disabled=false;
         validate();
@@ -2346,8 +2392,7 @@
     changeDraft("text",event.target.value);scriptCount();
   };
   get("reference-text").oninput=event=>changeDraft("transcript",event.target.value);
-  get("open-queue").prepend(tools.icon("lines"));
-  attach("open-queue",openQueue);
+  attach("open-batch",openBatch);
   attach("generate",()=>recognizing() ? cancelJob(job) : submitGeneration());
   async function submitGeneration() {
     if (working || recognizing()) return;
@@ -2407,6 +2452,7 @@
     paintWorks();
   };
   attach("open-works",()=>showPage("works"));
+  attach("mark-read",()=>markViewed(get("takes").querySelectorAll("[data-take-id]")));
   attach("open-models",()=>showPage("models"));
   attach("section-back",()=>showPage(section));
   for (const tab of get("section-scope").children) {
@@ -2462,7 +2508,7 @@
   window.jishengCloseDialog = () => {
     if (window.AndroidFilePicker?.back(root)) return true;
     if (editor.stepBack()) return true;
-    if (dialog.open && get("batch-text")) { if (!working) openQueue(); return true; }
+    if (dialog.open && get("batch-text") && working) return true;
     if (dialog.open) { dialog.close(); return true; }
     if (page!==section) { showPage(section); return true; }
     return false;

@@ -38,19 +38,17 @@ class QueueDemo(DemoWorkspace):
         super().run_job(job, kind, meta, load_id, auto_load)
 
 
-def check_touch_scroll(page, dialog):
-    """Swipe through the long sheet in headless Chrome, keeping the header fixed."""
-    body = dialog.locator("#task-queue")
-    title = dialog.locator("#dialog-title")
-    footer = dialog.locator("#open-batch")
-    top = title.bounding_box()["y"]
-    bottom = footer.bounding_box()["y"]
+def check_touch_scroll(page, root):
+    """The task list scrolls with the form, leaving the bottom navigation in place."""
+    body = root.locator(".voice-content")
+    nav = root.locator(".voice-nav")
+    top = nav.bounding_box()["y"]
     bounds = body.bounding_box()
     assert body.evaluate("el => el.scrollHeight > el.clientHeight")
     session = page.context.new_cdp_session(page)
     try:
         for direction in (1, -1):
-            for _ in range(3):
+            for _ in range(8):
                 for step in range(10):
                     y = .5 + direction * (.4 - .09 * step)
                     point = dict(x=bounds["x"]+75, y=bounds["y"]+bounds["height"]*y)
@@ -60,8 +58,7 @@ def check_touch_scroll(page, dialog):
                 session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
             edge = "el.scrollHeight-el.clientHeight-el.scrollTop" if direction == 1 else "el.scrollTop"
             page.wait_for_function(f"el => {edge} < 2", arg=body.element_handle())
-            assert abs(title.bounding_box()["y"] - top) <= 1
-            assert abs(footer.bounding_box()["y"] - bottom) <= 1
+            assert abs(nav.bounding_box()["y"] - top) <= 1
     finally:
         session.detach()
 
@@ -69,12 +66,12 @@ def check_touch_scroll(page, dialog):
 def check(page, demo):
     errors = []
     page.set_default_timeout(8000)
-    page.on("pageerror", errors.append)
+    page.on("pageerror", lambda error: errors.append(str(error)))
     root = page.locator("#phoneApp")
     run = root.locator("#generate")
     script = root.locator("#script")
     dialog = root.locator("#voice-dialog")
-    queue = dialog.locator("#task-queue")
+    queue = root.locator(".inline-takes:visible")
     inline = root.locator("#inline-queue")
 
     def open_demo():
@@ -107,10 +104,15 @@ def check(page, demo):
     expect(run).to_have_text("提交任务")
     expect(root.locator("#queue-submit")).to_have_count(0)
     expect(inline.locator("[data-job-id]")).to_have_count(0)
-    root.locator("#open-queue").tap()
-    expect(queue).to_contain_text("暂无任务")
+    expect(root.locator("#open-queue")).to_have_count(0)
+    expect(root.locator("#works-badge")).to_be_hidden()
+    for key in ("design", "clone", "edit", "compose"):
+        root.locator(f'[data-page="{key}"]').tap()
+        expect(root.locator(f"#{key}-takes .voice-title h2")).to_have_text("任务列表")
+        if key == "edit":
+            expect(queue.locator(".task-empty")).to_be_visible()
+    assert abs(run.bounding_box()["width"] - queue.bounding_box()["width"]) < 1
     check_layout()
-    dialog.locator("#close-dialog").tap()
     script.fill("冷启动配音。")
     cold = submit("tts")
     expect(inline.locator(f'[data-job-id="{cold}"]')).to_contain_text("冷启动配音。")
@@ -148,8 +150,10 @@ def check(page, demo):
     clone = submit("clone")
     root.locator('[data-page="edit"]').tap()
     expect(inline.locator("[data-job-id]")).to_have_count(5)
+    expect(root.locator("#works-badge")).to_have_text("1")
     root.locator("#choose-edit").tap()
     root.get_by_role("button", name="选择此音频", exact=True).first.tap()
+    expect(root.locator("#works-badge")).to_be_hidden()
     root.locator("#edit-percent").fill("93")
     edit = submit("edit")
     root.locator("#edit-percent").fill("118")
@@ -169,19 +173,19 @@ def check(page, demo):
     expect(rows).to_have_count(len(order)+2)
     assert rows.evaluate_all("rows => rows.map(r=>r.dataset.jobId)") == [active, *order, removed]
     assert demo.started == [cold, active]
-    root.locator("#open-queue").tap()
-    expect(dialog).to_have_accessible_name("任务队列")
+    expect(dialog).to_be_hidden()
     expect(row(active)).to_have_attribute("data-state", "running")
     waiting = queue.locator('[data-state="waiting"]')
     expect(waiting).to_have_count(len(order)+1)
     assert waiting.evaluate_all("rows => rows.map(r=>r.dataset.jobId)") == order + [removed]
     check_layout()
-    check_touch_scroll(page, dialog)
+    check_touch_scroll(page, root)
     row(removed).get_by_role("button", name="移除", exact=True).tap()
     expect(waiting).to_have_count(len(order))
     expect(row(active)).to_have_attribute("data-state", "running")
     row(active).get_by_role("button", name="取消", exact=True).tap()
-    expect(row(last)).to_have_attribute("data-state", "ok", timeout=12000)
+    expect(root.locator("#inline-queue")).to_be_hidden(timeout=12000)
+    queue.locator(".incomplete-tasks summary").tap()
     assert demo.started == [cold, active, *order], demo.started
     for key in (active, removed):
         expect(row(key)).to_have_attribute("data-state", "cancelled")
@@ -189,11 +193,20 @@ def check(page, demo):
     expect(row(failed)).to_contain_text("模拟生成失败")
     check_layout()
 
-    row(design).get_by_role("button", name="查看", exact=True).tap()
-    expect(dialog).to_be_hidden()
+    badge=root.locator("#works-badge")
+    expect(badge).to_have_text("5")
+    root.locator("#open-works").tap()
+    expect(root.locator("#unread-count")).to_have_text("5 条未查看")
+    expect(root.locator("#takes .take-new")).to_have_count(5)
     cards = root.locator("#takes [data-take-id]")
     expect(cards).to_have_count(before+6)
-    expect(cards.filter(has_text="第二段是设计试听。")).to_be_in_viewport()
+    root.locator('[data-scope="design"]').tap()
+    expect(root.locator("#unread-count")).to_have_text("1 条未查看")
+    cards.filter(has_text="第二段是设计试听。").locator(".take-title").tap()
+    expect(root.locator("#works-unread")).to_be_hidden()
+    root.locator("#show-all").tap()
+    expect(root.locator("#unread-count")).to_have_text("4 条未查看")
+    check_layout()
     latest = list(reversed(demo.state()["takes"][:5]))
     assert [take["kind"] for take in latest] == ["tts", "design", "clone", "edit", "tts"]
     assert latest[0]["text"] == "第一段旁白。" and latest[0]["voice"] == 0
@@ -206,7 +219,21 @@ def check(page, demo):
     root.locator("#section-back").tap()
     expect(run).to_have_text("提交任务")
     expect(inline.locator("[data-job-id]")).to_have_count(0)
-    expect(root.locator("#queue-count")).to_be_hidden()
+    expect(badge).to_have_text("4")
+    queue.locator("[data-take-id]").first.get_by_role("button", name="播放", exact=True).tap()
+    expect(badge).to_have_text("3")
+    open_demo()
+    expect(badge).to_have_text("3")
+    root.locator("#open-works").tap()
+    root.locator("#works-query").fill("第一段旁白")
+    expect(root.locator("#unread-count")).to_have_text("1 条未查看")
+    root.locator("#mark-read").tap()
+    root.locator("#works-query").fill("")
+    expect(root.locator("#unread-count")).to_have_text("2 条未查看")
+    root.locator("#mark-read").tap()
+    expect(root.locator("#works-unread")).to_be_hidden()
+    root.locator("#section-back").tap()
+    expect(badge).to_be_hidden()
     expect(script).to_have_value("移除这一条" + "长" * 1495)
 
     # Simulate a cold start, then send the whole batch in one operation.
@@ -214,8 +241,7 @@ def check(page, demo):
     open_demo()
     expect(run).to_have_text("提交任务")
     original = script.input_value()
-    root.locator("#open-queue").tap()
-    dialog.locator("#open-batch").tap()
+    root.locator("#open-batch").tap()
     editor = dialog.locator("#batch-text")
     send = dialog.locator("#batch-submit")
     expect(editor).to_have_value(original)
@@ -238,9 +264,9 @@ def check(page, demo):
     assert form["texts"] == lines, form
     batch = result["result"]["queue"]
     assert [item["text"] for item in batch] == lines
-    for item in batch:
-        expect(row(item["id"])).to_have_attribute("data-state", "ok")
-    dialog.locator("#close-dialog").tap()
+    expect(dialog).to_be_hidden()
+    expect(badge).to_have_text("3")
+    expect(queue.locator(".take-new")).to_have_count(3)
     expect(script).to_have_value(original)
     state = demo.state()
     assert len(state["takes"]) == before + 9
@@ -257,7 +283,7 @@ def check_inline_queue(page, demo):
     """Use the task cards below the form without opening the full queue."""
     errors = []
     page.set_default_timeout(8000)
-    page.on("pageerror", errors.append)
+    page.on("pageerror", lambda error: errors.append(str(error)))
     root = page.locator("#phoneApp")
     run = root.locator("#generate")
     script = root.locator("#script")
@@ -335,9 +361,9 @@ def check_queued_edit(page, demo):
     """Submit edits before any audio exists. Never substitute the latest take for a source."""
     errors = []
     page.set_default_timeout(8000)
-    page.on("pageerror", errors.append)
+    page.on("pageerror", lambda error: errors.append(str(error)))
     root = page.locator("#phoneApp")
-    queue = root.locator("#task-queue")
+    queue = root.locator(".inline-takes:visible")
     dialog = root.locator("#voice-dialog")
     run = root.locator("#generate")
     text = root.locator("#edit-text")
@@ -376,8 +402,7 @@ def check_queued_edit(page, demo):
     # successful sources share the same truncated preview and differ only at the end.
     prefix = "开场白，今天我们聊聊声音。" * 6
     lines = ["取消这条配音。", "失败后继续。", prefix+"原音。", prefix+"另一条。"]
-    root.locator("#open-queue").tap()
-    dialog.locator("#open-batch").tap()
+    root.locator("#open-batch").tap()
     dialog.locator("#batch-text").fill("\n".join(lines))
     with page.expect_response("**/demo/api/start") as response:
         dialog.locator("#batch-submit").tap()
@@ -391,7 +416,6 @@ def check_queued_edit(page, demo):
     row(active).get_by_role("button", name="声音编辑", exact=True).tap()
     check_layout()
     cancelled_edit = add_edit(active, lines[0], 86)
-    root.locator("#open-queue").tap()
     expect(row(cancelled_edit)).to_contain_text("等待原音频")
     row(failed).get_by_role("button", name="声音编辑", exact=True).tap()
     failed_edit = add_edit(failed, lines[1], 89)
@@ -401,6 +425,8 @@ def check_queued_edit(page, demo):
     expect(candidates.locator(f'button[data-job-id="{source}"]')).to_be_visible()
     check_layout()
     candidates.locator(f'button[data-job-id="{source}"]').tap()
+    expect(dialog).to_be_hidden()
+    expect(text).to_have_value(lines[2])
     root.locator("#edit-prompt").fill("轻松讲述")
     edit = add_edit(source, lines[2], 93)
     root.locator("#edit-percent").fill("119")
@@ -412,28 +438,27 @@ def check_queued_edit(page, demo):
     last = response.value.json()["result"]["id"]
     root.locator('[data-page="edit"]').tap()
     expect(text).to_have_js_property("readOnly", True)
-    root.locator("#open-queue").tap()
     for job in (cancelled_edit, failed_edit, edit):
         expect(row(job)).to_have_attribute("data-state", "waiting")
         expect(row(job)).to_contain_text("等待原音频")
     check_layout()
     row(active).get_by_role("button", name="取消", exact=True).tap()
-    expect(row(last)).to_have_attribute("data-state", "ok", timeout=12000)
+    expect(root.locator("#inline-queue")).to_be_hidden(timeout=12000)
+    queue.locator(".incomplete-tasks summary").tap()
     expect(row(active)).to_have_attribute("data-state", "cancelled")
     expect(row(failed)).to_have_attribute("data-state", "error")
     for job in (cancelled_edit, failed_edit):
         expect(row(job)).to_have_attribute("data-state", "skipped")
-    expect(row(edit)).to_have_attribute("data-state", "ok")
+    expect(queue.locator(".take-new")).to_have_count(1)
     assert demo.started == [active, failed, source, other, edit, last], demo.started
     takes = demo.state()["takes"]
     assert len(takes) == before + 4
     target, decoy, result, tail = reversed(takes[:4])
     assert target["text"] == lines[2] and decoy["text"] == lines[3]
     assert result["kind"] == "edit" and result["sourceId"] == target["id"], result
-    assert result["text"] == lines[2] and result["speed"] == 93 and result["style"] == "轻松讲述"
+    assert result["text"] == lines[2] and result["speed"] == 93 and result["style"] == "轻松讲述", result
     assert tail["text"] == "不相关的最后一个任务。"
     # The original is now playable. Keep edits made after the first submission.
-    dialog.locator("#close-dialog").tap()
     expect(root.locator("#edit-pending")).to_be_hidden()
     expect(root.locator("#edit-player button").first).to_be_visible()
     expect(text).to_have_value(lines[2])
@@ -445,10 +470,8 @@ def check_queued_edit(page, demo):
     assert response.value.ok, response.value.json()
     data = response.value.request.post_data_json["data"]
     assert data["sourceId"] == target["id"] and not data.get("sourceJobId")
-    root.locator("#open-queue").tap()
-    expect(row(response.value.json()["result"]["id"])).to_have_attribute("data-state", "ok")
-    row(edit).get_by_role("button", name="查看", exact=True).tap()
-    expect(root.locator(f'#takes [data-take-id="{result["id"]}"]')).to_be_in_viewport()
+    expect(queue.locator(".take-new")).to_have_count(2)
+    expect(queue.locator(f'[data-take-id="{result["id"]}"]')).to_be_visible()
     assert not errors, errors
 
 
@@ -493,6 +516,7 @@ def check_legacy_preview(page, demo):
     expect(inline.locator("[data-job-id]")).to_have_count(2)
     demo.finish_load.set()
     expect(inline).to_be_hidden(timeout=12000)
+    expect(root.locator("#works-badge")).to_have_text("2")
     assert calls == ["load", "tts", "edit"]
     edited, original = demo.state()["takes"][:2]
     assert edited["sourceId"] == original["id"] and edited["speed"] == 109
@@ -529,7 +553,7 @@ if __name__ == "__main__":
         try:
             for size in SIZES:
                 run_size(browser, size, check)
-                print(f"{size} · 首次自动加载、四页排队、重开页面、移除、取消、失败接续、批量配音与作品快照通过。")
+                print(f"{size} · 首次自动加载、四页排队、重开页面、移除、取消、失败接续、批量配音与作品快照、未查看计数与筛选已读通过。")
                 run_size(browser, size, check_inline_queue)
                 print(f"{size} · 直接选中任务卡、移除、取消与预约编辑通过。")
                 run_size(browser, size, check_queued_edit)

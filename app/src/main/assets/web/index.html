@@ -23,13 +23,17 @@
       <path stroke="none" fill="#709aff" d="M34 5c.5 2.8 1.2 3.5 3.8 4-2.6.5-3.3 1.2-3.8 4-.5-2.8-1.2-3.5-3.8-4 2.6-.5 3.3-1.2 3.8-4Z"/>
 </svg></span>
         <h1 id="page-title">即声</h1>
-        <button id="open-works" type="button" class="voice-link" aria-controls="works-page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2-3h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 12v3m4-5v7m4-5v3"/></svg>作品</button>
+        <button id="open-works" type="button" class="voice-link" aria-controls="works-page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h6l2-3h8a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8 12v3m4-5v7m4-5v3"/></svg>作品<span id="works-badge" hidden></span></button>
         <button id="open-models" type="button" class="voice-link" aria-controls="models-page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></svg>模型</button>
         <button id="import-wave" type="button" class="voice-link" hidden>导入音频</button>
       </header>
       <main id="compose-page" class="voice-page">
         <section class="form-section">
-          <div class="voice-title"><label for="script">整段台词</label><output id="script-count">0 / 1500</output></div>
+          <div class="voice-title">
+            <label for="script">整段台词</label>
+            <button type="button" id="open-batch" class="voice-link title-tool" aria-haspopup="dialog" aria-controls="voice-dialog">批量配音</button>
+            <output id="script-count">0 / 1500</output>
+          </div>
           <div class="script-editor">
             <textarea id="script" rows="4" maxlength="1500" placeholder="输入或粘贴台词，换行分段"></textarea>
             <div class="script-tools">
@@ -156,7 +160,7 @@
             </div>
             <div class="edit-sources">
               <button type="button" id="choose-edit" class="with-icon">从作品选</button>
-              <button type="button" id="choose-queued-edit" class="with-icon" aria-haspopup="dialog" hidden>从队列选</button>
+              <button type="button" id="choose-queued-edit" class="with-icon" aria-haspopup="dialog" hidden>从任务选</button>
               <button type="button" id="import-edit" class="with-icon">导入音频</button>
             </div>
           </div>
@@ -202,16 +206,16 @@
           </div>
           <button id="works-sort" type="button" class="voice-link" aria-haspopup="dialog" aria-controls="voice-dialog">最新</button>
         </div>
+        <div id="works-unread" hidden>
+          <span id="unread-count"></span>
+          <button type="button" id="mark-read" class="voice-link">全部标为已读</button>
+        </div>
         <div id="takes"></div>
       </main>
       <main id="models-page" class="voice-page" hidden><div id="models"></div></main>
     </div>
     <div class="voice-dock">
       <button id="generate" type="button" class="voice-primary" disabled>正在检查模型…</button>
-      <button id="open-queue" type="button" aria-haspopup="dialog" aria-controls="voice-dialog">
-        任务队列<span id="queue-count" hidden></span>
-      </button>
-      <section id="inline-queue" aria-label="进行中和等待中的任务" hidden></section>
     </div>
     <nav class="voice-nav" aria-label="主导航">
       <button type="button" data-page="compose" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>配音</button>
