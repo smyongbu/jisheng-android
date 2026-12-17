@@ -103,9 +103,13 @@ root => {
     // A touch target may extend into its parent's padding. Test clipping containers
     // and the actual screen edge, rather than treating all negative margins as overflow.
     const style = getComputedStyle(el);
-    if (el.matches('#voice-grid,#presets,#design-presets,#audition-presets,.clone-language-list section')
+    if (el.matches('#voice-grid,#design-presets,#audition-presets,.clone-language-list section')
         && (style.display!=='flex' || style.flexWrap!=='wrap'))
       problems.add('选项组未按内容换行 '+describe(el));
+    if (el.id==='presets') {
+      const rows = new Set([...el.children].map(button => rect(button).top));
+      if (rows.size>2) problems.add('配音风格快捷区超过两行 '+describe(el));
+    }
     if (el.matches('.library-options button') &&
         (style.flexGrow!=='0' || style.flexBasis!=='auto' || rect(el).width<44 || rect(el).height<44))
       problems.add('选项宽度或触控范围异常 '+describe(el));
