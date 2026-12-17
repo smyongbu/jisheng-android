@@ -61,6 +61,31 @@ public class RenderQueueTest {
         return id;
     }
 
+    @Test public void reorderingKeepsActiveHeadAndOriginalBeforeEditing() throws Exception {
+        RenderQueue queue = new RenderQueue(saved);
+        JSONObject empty = new JSONObject();
+        String running = queue.add("tts",new JSONObject().put("text","正在生成"),empty,null).id;
+        queue.claim();
+        String original = queue.add("tts",new JSONObject().put("text","等候原声"),empty,null).id;
+        String next = queue.add("tts",new JSONObject().put("text","优先生成"),empty,null).id;
+        String dependent = edit(queue,original,105);
+        assertThrows(IOException.class,()->queue.reorder(original,running,-1));
+        assertThrows(IOException.class,()->queue.reorder(next,original,1));
+        assertThrows(IOException.class,()->queue.reorder(original,dependent,2));
+        assertThrows(IOException.class,()->queue.reorder(dependent,original,-2));
+        String extra = queue.add("tts",new JSONObject().put("text","插入队首"),empty,null).id;
+        queue.reorder(extra,original,-3);
+        assertEquals(extra,queue.snapshot().getJSONArray("queue").getJSONObject(1).getString("id"));
+        queue.reorder(extra,dependent,3);
+        queue.reorder(next,original,-1);
+        assertThrows(IOException.class,()->queue.reorder(dependent,original,-1));
+        assertTrue(queue.isHead(running));
+        queue.finish(running,"ok","完成","wav-running",null);
+        RenderQueue restored = new RenderQueue(saved);
+        JSONArray pending = restored.snapshot().getJSONArray("queue");
+        for (int i=0; i<4; i++) assertEquals(List.of(next,original,dependent,extra).get(i),pending.getJSONObject(i).getString("id"));
+    }
+
     @Test public void multipleEditsBindBeforeHistoryRollsOverAndSurviveRestart() throws Exception {
         RenderQueue queue = new RenderQueue(saved);
         String script = "原始台词，一定保留完整内容。\n".repeat(10);

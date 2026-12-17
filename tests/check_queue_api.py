@@ -67,6 +67,35 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(rendered, accepted)
         self.assertEqual([i["id"] for i in recent], list(reversed(accepted[-20:])))
 
+    def test_reorder_only_waiting_jobs_in_dependency_order(self):
+        workspace = self.workspace(DemoWorkspace)
+        workspace.PROCESS_SECONDS = .01
+        with workspace.lock:
+            active = self.start("tts", text="正在生成")
+            first = self.start("tts", text="等候原声")
+            second = self.start("tts", text="优先生成")
+            edit = self.start("edit", sourceJobId=first, speed=105)
+            with self.assertRaisesRegex(ValueError,"已变化"):
+                self.post("reorderQueue",id=first,neighborId=active,step=-1)
+            with self.assertRaisesRegex(ValueError,"已变化"):
+                self.post("reorderQueue",id=second,neighborId=first,step=1)
+            with self.assertRaisesRegex(ValueError,"原音频"):
+                self.post("reorderQueue",id=first,neighborId=edit,step=2)
+            with self.assertRaisesRegex(ValueError,"原音频"):
+                self.post("reorderQueue",id=edit,neighborId=first,step=-2)
+            extra = self.start("tts", text="跨位置")
+            self.post("reorderQueue",id=extra,neighborId=first,step=-3)
+            self.assertEqual([row["id"] for row in self.post("queue")["queue"]],
+                             [active,extra,first,second,edit])
+            self.post("reorderQueue",id=extra,neighborId=edit,step=3)
+            self.post("reorderQueue",id=second,neighborId=first,step=-1)
+            with self.assertRaisesRegex(ValueError,"原音频"):
+                self.post("reorderQueue",id=edit,neighborId=first,step=-1)
+            self.assertEqual([row["id"] for row in self.post("queue")["queue"]],
+                             [active,second,first,edit,extra])
+        self.assertEqual([item["id"] for item in self.finished()["recent"]],
+                         [extra,edit,first,second,active])
+
     def test_batch_validation_is_atomic(self):
         workspace = self.workspace(DemoWorkspace)
         workspace.PROCESS_SECONDS = .01

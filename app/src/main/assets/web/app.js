@@ -1443,22 +1443,40 @@
     return handle;
   }
   function setupLibraryDrag(handle,line,index,count,move) {
-    const report=error=>dialogStatus(error.message,true);
+    setupRowDrag(handle,line,()=>savingLibrary || count<2 ? null : {
+      index,move,list:line.closest(".voice-library-list"),
+      items:[...line.parentElement.querySelectorAll(".voice-library-row")]
+    },error=>dialogStatus(error.message,true));
+  }
+  function setupRowDrag(handle,line,context,report) {
+    let dragged=false;
+    // Suppress a fling on release so the next tap is not consumed by native scrolling.
+    handle.addEventListener("touchmove",event=>{
+      if (event.cancelable && line.classList.contains("voice-dragging")) event.preventDefault();
+    },{passive:false});
+    handle.addEventListener("click",event=>{
+      if (dragged && event.detail) event.stopImmediatePropagation();
+      dragged=false;
+    },true);
     handle.onkeydown=event=>{
       const step={ArrowUp:-1,ArrowDown:1}[event.key];
       if (!step) return;
       event.preventDefault();
-      const dest=index+step;
-      if (dest>=0 && dest<count) move(dest).catch(report);
+      const drag=context();
+      if (!drag) return;
+      const dest=drag.index+step;
+      if (dest>=0 && dest<drag.items.length) drag.move(dest).catch(report);
     };
     handle.onpointerdown=event=>{
-      if (!event.isPrimary || event.button!==0 || savingLibrary || count<2 ||
-          line.parentElement.querySelector(".voice-dragging")) return;
+      if (!event.isPrimary || event.button!==0 || line.parentElement.querySelector(".voice-dragging")) return;
+      dragged=false;
+      const drag=context();
+      if (!drag) return;
+      const {index,items,move,list,inset=0,valid}=drag;
       const pointer=event.pointerId;
-      const list=line.closest(".voice-library-list");
-      const items=[...line.parentElement.querySelectorAll(".voice-library-row")];
       const tops=items.map(item=>item.offsetTop);
       const heights=items.map(item=>item.offsetHeight);
+      const gap=parseFloat(getComputedStyle(line.parentElement).rowGap) || 0;
       const scale=line.getBoundingClientRect().height/line.offsetHeight;
       const effects=new Map();
       const offsets=new Map();
@@ -1467,7 +1485,7 @@
       const startY=event.clientY;
       let y=startY, destination=index, frame;
       const translate=(item,offset,duration)=>{
-        if (offsets.get(item)===offset) return;
+        if ((offsets.get(item) ?? 0)===offset) return;
         const from=getComputedStyle(item).transform;
         effects.get(item)?.cancel();
         offsets.set(item,offset);
@@ -1475,8 +1493,17 @@
           {duration:reduced?0:duration,easing:"ease-out",fill:"forwards"}));
       };
       const update=()=>{
+        if (!handle.isConnected || (valid && !valid())) {
+          finish({pointerId:pointer,type:"pointercancel"});
+          return;
+        }
+        if (!dragged && Math.abs(y-startY)<5) {
+          frame=requestAnimationFrame(update);
+          return;
+        }
+        dragged=true;
         const bounds=list.getBoundingClientRect();
-        if (y<bounds.top+28) list.scrollTop-=8;
+        if (y<bounds.top+inset+28) list.scrollTop-=8;
         else if (y>bounds.bottom-28) list.scrollTop+=8;
         const travel=(y-startY)/scale+list.scrollTop-startScroll;
         const delta=Math.max(tops[0]-tops[index],Math.min(
@@ -1486,25 +1513,25 @@
         items.forEach((item,i)=>{
           const crossed=i<index ? center<=tops[i]+heights[i]/2 : i>index && center>=tops[i]+heights[i]/2;
           if (crossed && (destination===index || i>index)) destination=i;
-          translate(item,i===index?delta:crossed?(i<index?heights[index]:-heights[index]):0,i===index?0:180);
+          translate(item,i===index?delta:crossed?(i<index?1:-1)*(heights[index]+gap):0,i===index?0:180);
         });
         frame=requestAnimationFrame(update);
       };
       const finish=async event=>{
         if (event.pointerId!==pointer) return;
         cancelAnimationFrame(frame);
-        if (event.type==="pointerup") {
+        if (event.type==="pointerup" && handle.isConnected && (!valid || valid())) {
           y=event.clientY;
           update();
           cancelAnimationFrame(frame);
         }
         handle.onpointermove=handle.onpointerup=handle.onpointercancel=handle.onlostpointercapture=null;
         try {
-          if (event.type==="pointerup" && destination!==index) {
+          if (event.type==="pointerup" && destination!==index && (!valid || valid())) {
             const offset=tops[destination]-tops[index]+(destination>index?heights[destination]-heights[index]:0);
             translate(line,offset,140);
             await effects.get(line)?.finished;
-            await move(destination);
+            if (handle.isConnected && (!valid || valid())) await move(destination);
           }
         } catch(error) {
           report(error);
@@ -2012,7 +2039,66 @@
       actions.append(follow,remove);
       row.append(actions);
     } else row.append(remove);
+    if (waiting) {
+      const order=make("div",undefined,"task-order");
+      order.hidden=true;
+      order.setAttribute("role","group");
+      order.setAttribute("aria-label","调整任务顺序");
+      for (const [step,label] of [[-1,"上移"],[1,"下移"]]) {
+        const move=button(label,()=>moveWaitingTask(item.id,step));
+        move.dataset.step=step;
+        order.append(move);
+      }
+      const handle=button("",()=>{
+        order.hidden=!order.hidden;
+        handle.setAttribute("aria-expanded",String(!order.hidden));
+      },"task-grip");
+      handle.setAttribute("aria-expanded","false");
+      setupRowDrag(handle,row,()=>taskDrag(row),error=>status(error.message,true));
+      row.prepend(handle);
+      row.append(order);
+    }
     return row;
+  }
+  // A task stays after its source and before the first edit that uses its result.
+  function taskDrag(row) {
+    if (movingTask || page!=="tasks") return null;
+    const rows=[...inlineQueue.children];
+    const from=rows.indexOf(row);
+    const items=activeTasks;
+    if (from<1 || items[from]?.id!==row.dataset.jobId) return null;
+    const first=Math.max(1,items.findIndex(t=>t.id===items[from].sourceJobId)+1);
+    const child=items.findIndex(t=>t.sourceJobId===items[from].id);
+    const end=child<0 ? items.length : child;
+    if (end-first<2) return null;
+    return {
+      list:root.querySelector(".voice-content"),
+      inset:root.querySelector(".voice-header").getBoundingClientRect().height,
+      items:rows.slice(first,end),index:from-first,
+      valid:()=>page==="tasks" && activeTasks.length===items.length && items.every((t,i)=>activeTasks[i].id===t.id),
+      move:dest=>moveWaitingTask(items[from].id,dest+first-from)
+    };
+  }
+  let movingTask=false;
+  async function moveWaitingTask(id,step) {
+    if (movingTask) return;
+    const items=activeTasks;
+    const from=items.findIndex(item=>item.id===id);
+    const target=from+step;
+    if (from<1 || target<1 || !items[target]) return;
+    movingTask=true;
+    try {
+      await api("reorderQueue",{id,neighborId:items[target].id,step});
+    } catch (error) {
+      // A running desktop preview may still only support adjacent moves.
+      if (!preview || Math.abs(step)===1 || error.message!=="无效的移动方向") throw error;
+      const direction=Math.sign(step);
+      for (let i=from;i!==target;i+=direction)
+        await api("reorderQueue",{id,neighborId:items[i+direction].id,step:direction});
+    } finally {
+      await pollJob();
+      movingTask=false;
+    }
   }
   function renderQueue(list,items,limit=items.length) {
     // Keep existing controls under the user's finger while the engine updates progress.
@@ -2025,17 +2111,31 @@
       index++;
       return node;
     }
-    function entry(item,state,detail) {
+    function entry(item,state,detail,queueIndex) {
       const key=state+"-"+item.id;
       const row=place(key,()=>taskRow(item,state));
       row.classList.toggle("task-selected",page==="edit" && edit.sourceJobId===item.id);
       const text=row.querySelector(".task-status");
       if (text.textContent!==detail) text.textContent=detail;
+      const order=row.querySelector(".task-order");
+      if (order) {
+        const handle=row.querySelector(".task-grip");
+        handle.hidden=page!=="tasks" || items.length<3;
+        const previous=items[queueIndex-1], next=items[queueIndex+1];
+        order.firstElementChild.disabled=queueIndex===1 || previous.id===item.sourceJobId;
+        order.lastElementChild.disabled=!next || next.sourceJobId===item.id;
+        handle.disabled=order.firstElementChild.disabled && order.lastElementChild.disabled;
+        handle.setAttribute("aria-label","第 "+queueIndex+" 项，拖动排序或点击调整顺序");
+        if (handle.hidden || handle.disabled) {
+          handle.setAttribute("aria-expanded","false");
+          order.hidden=true;
+        }
+      }
     }
     if (items.length) {
       const first=items[0];
       const stage=first.info?.replace(/ · 本机 CPU(?: · \d+ 秒)?$/, "") || "正在准备…";
-      entry(first,"running",stage);
+      entry(first,"running",stage,0);
       const positions=new Map(items.map((t,i)=>[t.id,i]));
       // Keep the running job and newest submissions, with their real queue positions.
       const start=1+Math.max(0,items.length-limit);
@@ -2043,7 +2143,7 @@
         const source=positions.get(item.sourceJobId);
         entry(item,"waiting",item.sourceJobId
           ? "等待原音频"+(source>0 ? " · 来源排第 "+source+" 项" : " · 生成中")
-          : "排队第 "+(start+i)+" 项");
+          : "排队第 "+(start+i)+" 项",start+i);
       });
     }
     while (list.children.length>index) list.lastElementChild.remove();

@@ -247,6 +247,10 @@ public final class MainActivity extends Activity {
                 case "start": reply(id,start(data),null); break;
                 case "job": reply(id,queue.status(data.getString("id")),null); break;
                 case "queue": reply(id,queue.snapshot(),null); break;
+                case "reorderQueue":
+                    queue.reorder(data.getString("id"),data.getString("neighborId"),data.getInt("step"));
+                    reply(id,new JSONObject(),null);
+                    break;
                 case "cancel":
                     String target = data.getString("id");
                     if (queue.cancel(target, data.optBoolean("waiting")))

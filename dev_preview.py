@@ -601,6 +601,24 @@ class Workspace:
                 self.process.kill()
         return {}
 
+    def reorder_queue(self, job_id, neighbor_id, step):
+        if type(step) is not int or not step:
+            raise ValueError("无效的移动方向")
+        index = next((i for i,item in enumerate(self.jobs) if item.status["id"]==job_id), -1)
+        target = index+step
+        if not (1 <= index < len(self.jobs) and 1 <= target < len(self.jobs)) or self.jobs[target].status["id"]!=neighbor_id:
+            raise ValueError("任务顺序已变化，请重新选择")
+        moving = self.jobs[index]
+        direction = 1 if step>0 else -1
+        for i in range(index+direction,target+direction,direction):
+            other = self.jobs[i]
+            earlier, later = (moving, other) if step>0 else (other, moving)
+            if later.meta.get("sourceJobId")==earlier.status["id"]:
+                raise ValueError("声音编辑必须排在它的原音频任务之后")
+        del self.jobs[index]
+        self.jobs.insert(target,moving)
+        return {}
+
     def drain_queue(self):
         while True:
             try:
@@ -830,6 +848,8 @@ class Workspace:
                 return self.launch(payload["kind"], payload["data"], payload.get("texts"))
             if action=="queue":
                 return self.queue_state()
+            if action=="reorderQueue":
+                return self.reorder_queue(payload["id"],payload["neighborId"],payload["step"])
             if action=="job":
                 return self.job_status(payload["id"])
             if action=="cancel":

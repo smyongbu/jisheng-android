@@ -21,6 +21,11 @@ class QueueDemo(DemoWorkspace):
         self.started_tts = threading.Event()
         self.started = []
 
+    def state(self):
+        # Direct test reads must share the API lock with background draft saves.
+        with self.lock:
+            return super().state()
+
     def run_job(self, job, kind, meta, load_id, auto_load):
         # Keep the first two stages under test control, regardless of browser speed.
         self.started.append(job["id"])
@@ -36,6 +41,22 @@ class QueueDemo(DemoWorkspace):
             job.update(state="error", info="模拟生成失败")
             return
         super().run_job(job, kind, meta, load_id, auto_load)
+
+
+def drag_task(page, row, distance, cancel=False):
+    grip=row.locator(".task-grip")
+    grip.scroll_into_view_if_needed()
+    box=grip.bounding_box()
+    session=page.context.new_cdp_session(page)
+    try:
+        for i in range(11):
+            point=dict(x=box["x"]+box["width"]/2, y=box["y"]+box["height"]/2+distance*i/10)
+            session.send("Input.dispatchTouchEvent", {
+                "type":"touchMove" if i else "touchStart", "touchPoints":[point]
+            })
+        session.send("Input.dispatchTouchEvent", {"type":"touchCancel" if cancel else "touchEnd", "touchPoints":[]})
+    finally:
+        session.detach()
 
 
 def check_touch_scroll(page, root):
@@ -200,6 +221,26 @@ def check(page, demo):
     assert waiting.evaluate_all("rows => rows.map(r=>r.dataset.jobId)") == order + [removed]
     check_layout()
     check_touch_scroll(page, root)
+    expect(row(active).locator(".task-grip")).to_have_count(0)
+    expect(inline.locator(".task-grip:visible")).to_have_count(len(order)+1)
+    def ids():
+        return rows.evaluate_all("rows => rows.map(r=>r.dataset.jobId)")
+    drag_task(page,row(first),145,cancel=True)
+    assert ids()==[active,*order,removed]
+    with page.expect_response("**/demo/api/reorderQueue") as moved:
+        drag_task(page,row(first),258)
+    assert moved.value.ok and moved.value.request.post_data_json["step"]==2
+    expect(row(first)).to_contain_text("排队第 3 项")
+    expect(row(first).locator(".task-order")).to_be_hidden()
+    assert ids()==[active,design,failed,first,clone,edit,last,removed]
+    drag_task(page,row(first),-265)
+    expect(row(first)).to_contain_text("排队第 1 项")
+    assert ids()==[active,*order,removed]
+    # A fast drag must not consume the next tap on the handle.
+    row(first).locator(".task-grip").tap()
+    expect(row(first).locator(".task-order")).to_be_visible()
+    row(first).locator(".task-grip").tap()
+    expect(row(first).locator(".task-order")).to_be_hidden()
     row(removed).get_by_role("button", name="移除", exact=True).tap()
     expect(waiting).to_have_count(len(order))
     expect(row(active)).to_have_attribute("data-state", "running")
@@ -353,6 +394,18 @@ def check_inline_queue(page, demo):
     root.locator("#open-tasks").tap()
     expect(row(active)).to_have_attribute("data-state", "running")
     expect(row(source)).to_have_attribute("data-state", "waiting")
+    expect(row(active).get_by_role("button",name="上移",exact=True)).to_have_count(0)
+    row(source).locator(".task-grip").tap()
+    expect(row(source).get_by_role("button",name="上移",exact=True)).to_be_disabled()
+    row(source).locator(".task-grip").tap()
+    row(removed).locator(".task-grip").tap()
+    with page.expect_response("**/demo/api/reorderQueue") as reordered:
+        row(removed).get_by_role("button",name="上移",exact=True).tap()
+    assert reordered.value.ok, reordered.value.text()
+    expect(row(removed)).to_contain_text("排队第 1 项")
+    expect(row(source)).to_contain_text("排队第 2 项")
+    row(removed).get_by_role("button",name="下移",exact=True).tap()
+    expect(row(removed)).to_contain_text("排队第 2 项")
     inspection = root.evaluate(INSPECT)
     assert not inspection["problems"], inspection
     row(removed).get_by_role("button", name="移除", exact=True).tap()
@@ -554,6 +607,16 @@ def check_legacy_preview(page, demo):
     root.locator("#generate").tap()
     expect(inline.locator("[data-job-id]")).to_have_count(2)
     expect(inline).to_contain_text("等待原音频")
+    root.locator('[data-page="compose"]').tap()
+    root.locator("#script").fill("旧预览排队顺序测试。")
+    root.locator("#generate").tap()
+    root.locator("#open-tasks").tap()
+    extra=inline.locator(".task-row").filter(has_text="旧预览排队顺序测试。")
+    expect(extra).to_contain_text("排队第 2 项")
+    extra.locator(".task-grip").press("ArrowUp")
+    expect(extra).to_contain_text("排队第 1 项")
+    extra.get_by_role("button",name="移除",exact=True).tap()
+    expect(extra).to_have_count(0)
     page.wait_for_function("""() => {
         const head = JSON.parse(sessionStorage.getItem("jisheng:legacy-queue:/demo")).pending[0];
         return head.phase === "tts" && head.remote;

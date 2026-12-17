@@ -156,6 +156,21 @@
       schedule();
       return {};
     }
+    function reorder({id,neighborId,step}) {
+      if (!Number.isInteger(step) || !step) throw new Error("无效的移动方向");
+      const from=pending.findIndex(item=>item.id===id), to=from+step;
+      if (from<1 || to<1 || pending[to]?.id!==neighborId)
+        throw new Error("任务顺序已变化，请重新选择");
+      const item=pending[from];
+      for (let i=from+Math.sign(step); i!==to+Math.sign(step); i+=Math.sign(step)) {
+        if (step<0 ? item.data.sourceJobId===pending[i].id : pending[i].data.sourceJobId===id)
+          throw new Error("声音编辑必须排在它的原音频任务之后");
+      }
+      pending.splice(from,1);
+      pending.splice(to,0,item);
+      save();
+      return {};
+    }
     // Refresh can interrupt an HTTP response. Only resume a known remote id.
     const head=pending[0];
     if (head?.phase && !head.remote) finish(head,{state:"error",info:"提交状态未知，请检查作品后重试"});
@@ -168,6 +183,7 @@
     return (action,payload,state)=>serial(async ()=>{
       if (action==="start") return enqueue(payload);
       if (action==="cancel") return cancel(payload);
+      if (action==="reorderQueue") return reorder(payload);
       if (action==="queue") return snapshot();
       if (action==="job") {
         const item=pending.find(row=>row.id===payload.id);
@@ -189,7 +205,7 @@
   }
 
   window.JishengPreviewRequest = async (action,payload,path,send) => {
-    if (!["state","start","cancel","job","queue","draft"].includes(action)) return send(action,payload);
+    if (!["state","start","cancel","job","queue","draft","reorderQueue"].includes(action)) return send(action,payload);
     let state;
     if (action==="state" && !routes.has(path)) {
       state=await send(action,payload);

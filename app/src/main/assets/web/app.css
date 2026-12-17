@@ -354,6 +354,26 @@ body.app-window{margin:0;background:#101218}
 }
 #phoneApp .task-row>.task-actions{grid-area:1/2/4;display:flex;flex-direction:column;gap:6px}
 #phoneApp .task-actions button{align-self:stretch}
+#phoneApp #inline-queue .task-row:has(>.task-grip:not([hidden])){
+  grid-template-columns:44px minmax(0,1fr) auto;padding-left:0;column-gap:4px;
+}
+#phoneApp #inline-queue .task-row:has(>.task-grip:not([hidden]))>:is(.task-select,span){grid-column:2}
+#phoneApp #inline-queue .task-row:has(>.task-grip:not([hidden]))>:is(.task-actions,button:not(.task-grip,.task-select)){grid-column:3}
+#phoneApp #inline-queue .task-grip{
+  grid-area:1/1/4;align-self:stretch;min-width:44px;padding:0;border:0;display:grid;place-items:center;
+  touch-action:none;user-select:none;cursor:grab;color:var(--muted);-webkit-touch-callout:none;
+}
+#phoneApp .task-grip::before{
+  content:"";width:16px;height:24px;background:radial-gradient(circle,currentColor 1.65px,transparent 2px) 0 0/8px 8px;
+}
+#phoneApp #inline-queue .task-grip:disabled{opacity:.32;cursor:default;touch-action:auto}
+#phoneApp #inline-queue .task-row.voice-dragging{position:relative;z-index:2;background:#273343;border-color:var(--green);box-shadow:0 8px 18px #0006}
+#phoneApp #inline-queue .voice-dragging .task-grip{cursor:grabbing;color:var(--green)}
+#phoneApp .task-row>.task-order:not([hidden]){
+  grid-area:4/1/5/-1;display:flex;justify-content:flex-end;gap:6px;padding-top:3px;border-top:1px solid var(--rule);
+}
+#phoneApp .task-order button{min-width:58px}
+#phoneApp .task-order button:disabled{opacity:.42}
 #phoneApp .task-row[data-state="running"] button:not(.task-follow,.task-select){color:var(--danger)}
 #phoneApp .task-row button.task-follow{color:var(--green);background:#78e8c311;border-color:#78e8c331}
 #phoneApp #edit-job-list{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;overflow:auto;overscroll-behavior:contain}

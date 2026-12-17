@@ -226,6 +226,27 @@ final class RenderQueue {
         throw new IOException("任务已结束");
     }
 
+    void reorder(String id, String neighborId, int step) throws IOException {
+        if (step == 0) throw new IOException("无效的移动方向");
+        int index = 0;
+        for (Request item : pending) {
+            if (item.id.equals(id)) break;
+            index++;
+        }
+        int next = index + step;
+        if (index < 1 || index >= pending.size() || next < 1 || next >= pending.size()
+                || !pending.get(next).id.equals(neighborId))
+            throw new IOException("任务顺序已变化，请重新选择");
+        Request moving = pending.get(index);
+        for (Request crossed : pending.subList(Math.min(index,next),Math.max(index,next)+1)) {
+            if (step < 0 ? crossed.id.equals(moving.sourceJobId) : moving.id.equals(crossed.sourceJobId))
+                throw new IOException("声音编辑必须排在它的原音频任务之后");
+        }
+        pending.remove(index);
+        pending.add(next,moving);
+        save();
+    }
+
     private JSONObject busy(Request item) throws JSONException {
         return new JSONObject(item.summary.toString()).put("state", "busy")
                 .put("info", item == head() ? progress : "等待中");
