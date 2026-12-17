@@ -38,8 +38,6 @@
           <div class="script-editor">
             <textarea id="script" rows="4" maxlength="1500" placeholder="输入或粘贴台词，换行分段"></textarea>
             <div class="script-tools">
-              <button type="button" id="import-script" class="voice-link">导入 TXT</button>
-              <button type="button" id="script-parts" class="voice-link" hidden>分句查看</button>
               <button type="button" id="clear-script" class="voice-link" hidden>清空</button>
             </div>
           </div>
@@ -237,7 +235,6 @@
     <p id="dialog-status" role="status" aria-live="polite" hidden></p>
   </dialog>
   <input id="browser-wave" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac" hidden>
-  <input id="browser-txt" type="file" accept=".txt,text/plain" hidden>
   <input id="voice-files" type="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac" multiple hidden>
 </div>
 <!-- app-end -->

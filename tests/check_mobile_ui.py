@@ -225,9 +225,6 @@ class Tour:
     def controls(self):
         root, dialog = self.root, self.dialog
         self.view("01-compose")
-        root.locator("#script-parts").click()
-        self.modal("02-sentences")
-        tap(dialog,"应用台词")
         expect(root.locator("#compose-page #rhythm-card")).to_have_count(0)
         expect(root.locator("#compose-pause")).to_have_count(0)
         expect(root.locator(".voice-nav")).to_be_visible()

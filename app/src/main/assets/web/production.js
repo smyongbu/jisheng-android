@@ -1,7 +1,7 @@
 /* Shared mobile controls. The host owns the draft and all file operations. */
 window.createProductionTools = function createProductionTools(host) {
   "use strict";
-  const {make, button, get, modal, dialog, status, preview, fileAction, api} = host;
+  const {make, button, get, modal, dialog, preview, api} = host;
   const paths = {
     search:"M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0zm-2.4 5.5L21 21",
     stop:"M6 5h12a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z",
@@ -87,65 +87,10 @@ window.createProductionTools = function createProductionTools(host) {
     }
     modal("选择台词",list);
   }
-  function editScript(text, apply) {
-    const lines=scriptLines(text);
-    const fields=make("div",undefined,"line-editor");
-    const inputs=lines.map((line,i)=>{
-      const row=make("label");
-      const input=make("textarea");
-      input.rows=2;
-      input.value=line;
-      input.setAttribute("aria-label","第 "+(i+1)+" 句");
-      row.append(make("span",String(i+1).padStart(2,"0")),input);
-      fields.append(row);
-      return input;
-    });
-    modal("分句编辑",fields,button("应用台词",()=>{
-      const value=inputs.map(input=>input.value.trim()).filter(Boolean).join("\n");
-      if (value.length>1500) throw new Error("合并后超过 1500 字，请精简台词");
-      if (!value) throw new Error("请至少保留一句台词");
-      apply(value);
-      dialog.close();
-    },"voice-primary"));
-  }
-
   function confirmButtons(accept,cancel) {
     const actions=make("div",undefined,"confirm-actions");
     actions.append(button("取消",cancel || (()=>dialog.close())),accept);
     return actions;
-  }
-
-  function fillText(id,text) {
-    const field=get(id);
-    const apply=()=>{
-      field.value=text;
-      field.dispatchEvent(new Event("input"));
-      status("已导入 TXT");
-    };
-    if (!field.value.trim()) return apply();
-    modal("替换现有文字？",make("p",text.slice(0,120)+(text.length>120?"…":"")),
-      confirmButtons(button("替换",()=>{ dialog.close(); apply(); },"voice-primary")));
-  }
-  const txt=get("browser-txt");
-  async function importText(id) {
-    if (host.demoFiles) return host.demoFiles(async select=>{
-      const file=await select("text");
-      if (file) fillText(id,await VoiceInput.transcript(file,get(id).maxLength));
-    });
-    if (preview) {
-      txt.value="";
-      txt.onchange=async ()=>{
-        const file=txt.files[0];
-        if (!file) return;
-        try { fillText(id,await VoiceInput.transcript(file,get(id).maxLength)); }
-        catch (error) { status(error.message,true); }
-      };
-      txt.click();
-      return;
-    }
-    const kind=id==="script" ? "script" : "txt";
-    const result=await fileAction("pick",{kind},"请选择 TXT 文件");
-    if (!result.cancelled) fillText(id,result.text);
   }
 
   // Each library is device-local, just like model settings. Drafts keep the actual
@@ -427,5 +372,5 @@ window.createProductionTools = function createProductionTools(host) {
     else box.style.setProperty("--played",ratio*100+"%");
   };
 
-  return {icon,withIcon,confirmButtons,waveform,scriptLines,selectLine,editScript,importText,takeInfo,presetLibrary};
+  return {icon,withIcon,confirmButtons,waveform,selectLine,takeInfo,presetLibrary};
 };

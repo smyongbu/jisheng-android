@@ -160,15 +160,8 @@ def navigation_check(page,root):
 def input_check(page,root):
     dialog=root.locator("#voice-dialog")
     script=root.locator("#script")
-    text="第一句。第二句！"
-    with page.expect_file_chooser() as choose:
-        root.locator("#import-script").click()
-    choose.value.set_files({"name":"台词.txt","mimeType":"text/plain","buffer":text.encode()})
-    expect(script).to_have_value(text)
-    root.locator("#script-parts").click()
-    dialog.get_by_label("第 2 句").fill("第二句改好了！")
-    dialog.get_by_role("button",name="应用台词").click()
-    expect(script).to_have_value("第一句。\n第二句改好了！")
+    script.fill("第一句。第二句！")
+    expect(root.locator("#import-script, #script-parts")).to_have_count(0)
     root.locator("#clear-script").click()
     dialog.get_by_role("button",name="确认",exact=True).click()
     expect(script).to_have_value("")
@@ -195,7 +188,7 @@ def input_check(page,root):
     dialog.get_by_role("button",name="普通话",exact=True).click()
     select_clone_model(root,"Instruct")
     root.locator('[data-page="compose"]').click()
-    print("台词导入、分句编辑、内置试听、克隆模型和语言切换通过")
+    print("台词输入与清空、内置试听、克隆模型和语言切换通过")
 
 
 def rhythm_settings_check(page,root,url):

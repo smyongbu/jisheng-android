@@ -155,8 +155,8 @@
       updateJobButton();
     }
   }
-  const tools = createProductionTools({make,button,get,modal,dialog,status,preview,setupLibraryDrag,
-    get demoFiles(){return previewPath ? usingDemoFiles : null;},get previewPath(){return previewPath;},get settingsPrefix(){return settingsPrefix;},fileAction,api});
+  const tools = createProductionTools({make,button,get,modal,dialog,preview,setupLibraryDrag,
+    get previewPath(){return previewPath;},get settingsPrefix(){return settingsPrefix;},api});
   let activePlayer = null;
 
   let requestNumber = 0;
@@ -871,9 +871,6 @@
   }
   function scriptCount() {
     const limit=1500;
-    const lines=tools.scriptLines(draft.text);
-    get("script-parts").hidden=!lines.length;
-    get("script-parts").textContent="分句编辑 · "+lines.length;
     get("clear-script").hidden=!draft.text.length;
     get("script-count").textContent=draft.text.length+" / "+limit;
     get("script-count").classList.toggle("visual-error",draft.text.length>limit);
@@ -2539,7 +2536,7 @@
   dialog.addEventListener("close",()=>{ if (activePlayer?.range || auditionButton) stopAudio(); });
   for (const [id,name] of Object.entries({
     "choose-edit":"works","choose-queued-edit":"lines","import-edit":"upload","trim-edit":"scissors","edit-asr":"text",
-    "import-script":"file", "record-clone":"record", "choose-clone":"works", "saved-clone":"voice",
+    "record-clone":"record", "choose-clone":"works", "saved-clone":"voice",
     audition:"play", "design-script":"script",
     "save-description":"save", "save-design-text":"save", "clone-asr":"text",
     "import-wave":"upload",
@@ -2548,13 +2545,8 @@
   get("clone-model-link").firstElementChild.prepend(tools.icon("model"));
   get("clone-language").firstElementChild.prepend(tools.icon("language"));
   attach("audition",()=>auditionVoice(get("audition"),selectedVoiceId()));
-  attach("import-script",()=>tools.importText("script"));
   attach("clear-script",()=>confirmAction("清空台词","清空当前输入的整段台词？",()=>{
     changeDraft("text","");
-    paintCompose();
-  }));
-  attach("script-parts",()=>tools.editScript(draft.text,value=>{
-    changeDraft("text",value);
     paintCompose();
   }));
   attach("engine-link",openVoiceSettings);

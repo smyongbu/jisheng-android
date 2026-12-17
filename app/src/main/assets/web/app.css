@@ -155,12 +155,11 @@ body.app-window{margin:0;background:#101218}
 #phoneApp #design-presets :is(.icon-sun,.icon-bolt){color:var(--sunset)}
 #phoneApp #design-presets :is(.icon-feather,.icon-book){color:#c9baf9}
 #phoneApp #design-presets [aria-pressed=true] svg{color:currentColor}
-#phoneApp .line-picker,#phoneApp .line-editor{display:grid;gap:8px}
-#phoneApp .line-picker button,#phoneApp #dialog-body .line-editor label{
+#phoneApp .line-picker{display:grid;gap:8px}
+#phoneApp .line-picker button{
   display:grid;grid-template-columns:24px minmax(0,1fr);align-items:center;text-align:left;gap:6px;
 }
-#phoneApp .line-picker button span:first-child,#phoneApp .line-editor span{font-variant-numeric:tabular-nums;color:var(--muted);font-size:.83rem}
-#phoneApp .line-editor textarea{margin:0;border-radius:10px;background:var(--bg)}
+#phoneApp .line-picker button span:first-child{font-variant-numeric:tabular-nums;color:var(--muted);font-size:.83rem}
 /* Clone settings and the source picker */
 #phoneApp .clone-config{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:8px}
 #phoneApp .clone-config button{
@@ -718,7 +717,7 @@ body.app-window{margin:0;background:#101218}
   overflow:auto;overscroll-behavior:contain;white-space:pre-line;
 }
 #phoneApp #dialog-body>*{flex-shrink:0;min-width:0}
-#phoneApp #dialog-body>:is(.voice-library-list,.ref-fields,.clone-language-picker,.line-editor,.line-picker){flex-shrink:1}
+#phoneApp #dialog-body>:is(.voice-library-list,.ref-fields,.clone-language-picker,.line-picker){flex-shrink:1}
 /* Keep the tab strip in place across lists, forms and empty states. The layer caps the sheet on short screens. */
 #phoneApp #voice-dialog[open]:has(> #dialog-body > .voice-library-tools){height:552px}
 /* Allow room for one reference clip across all three voice tabs. */
@@ -728,7 +727,7 @@ body.app-window{margin:0;background:#101218}
 #phoneApp #dialog-body:has(> .voice-library-tools),
 #phoneApp #dialog-body>.voice-library-tools+:is(.voice-library-list,.ref-fields){flex:1;min-height:0}
 #phoneApp .voice-library-list>.library-empty{min-height:100%;align-content:center;margin:0;padding-block:12px}
-#phoneApp #dialog-body :is(.line-editor,.line-picker){overflow:auto;min-height:0;overscroll-behavior:contain}
+#phoneApp #dialog-body .line-picker{overflow:auto;min-height:0;overscroll-behavior:contain}
 #phoneApp #dialog-body:has(.clone-language-picker){height:min(580px,75dvh)}
 #phoneApp #dialog-body:has(.clone-language-picker) .clone-language-picker{flex:1}
 #phoneApp #dialog-body p{white-space:pre-line}
@@ -743,9 +742,6 @@ body.app-window{margin:0;background:#101218}
 #phoneApp #dialog-body .delivery-controls output{font-variant-numeric:tabular-nums}
 #phoneApp #dialog-body .delivery-controls input{accent-color:var(--green)}
 #phoneApp .line-picker button{white-space:normal;overflow-wrap:anywhere;line-height:1.55;padding:12px}
-#phoneApp #dialog-body .line-editor label{align-items:start}
-#phoneApp .line-editor span{padding-top:14px}
-#phoneApp #dialog-body .line-editor textarea{margin:0}
 #phoneApp .voice-source-field{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
 #phoneApp .voice-source-field button{font-size:.9rem;min-height:46px;color:var(--green);background:var(--mint);border-color:transparent;min-width:7.5rem}
 #phoneApp .confirm-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px}
