@@ -10,6 +10,13 @@
 4. 四个页面生成的音频都列在生成按钮下方。点「详细信息」查看当前类别的参数，点「作品」或「全部作品」查看全部音频。按配音、音色设计、声音克隆、声音编辑或素材筛选，可搜索台词、音色和文件名，按时间或时长排序。点卡片展开导出、裁剪和作品操作。导入、录制、裁剪及合并的音频归入「素材」，裁剪另存副本。
 5. 「导入音频」支持 16 位 PCM WAV，以及设备能够解码的 MP3、M4A 等常见音频。其他格式导入时会转换成 WAV，时长最多 2 分钟。浏览器预览对需转换的文件另有 4 MB 限制。中文转录目前最长 2 分钟。因未开启云备份，卸载或清除数据前请先导出需要保留的作品。
 
+## 任务队列
+
+- 多条台词用同一种音色时，在「配音」选好音色，点「任务队列」→「批量配音」。每行一条，空行跳过，一次最多 100 条，每条最多 1500 字，合计最多 15000 字。提交前会检查整批内容，提交后自动加载模型，每条单独保存为作品。想把多行合成一个文件，仍用「生成整段配音」。
+- 要用不同音色或混合处理配音、音色设计、声音克隆、声音编辑，可在处理期间切换页面、改参数，再点「加入队列」。每项保留提交时的设置，按顺序逐个运行。识别原话需等队列空闲。
+- 点「任务队列」查看进度，可取消正在运行的任务、移除等待项或查看最近 20 项的结果。取消或单项失败会继续下一项。已保存的音频可在「作品」中找到。
+- 安卓由前台服务接续任务。应用进程意外退出后，重新打开应用会继续未开始的任务。中断的那一项不会自动重做，请先检查作品，避免重复生成。电脑开发预览的队列只保留到预览服务停止。
+
 ## 手机内存与可选模型
 
 配音只用 DotTTS MeanFlow，各段直接拼接，保留模型读出的停顿。「声音编辑」只用 DotTTS Edit，单独导入它即可编辑已有音频。中文转录使用 [Zipformer Small CTC](https://huggingface.co/csukuangfj/sherpa-onnx-streaming-zipformer-small-ctc-zh-int8-2025-04-01) 和 sherpa-onnx。使用「识别原话」前，在「模型」单独导入 Zipformer。同一时间只运行一个模型任务。
@@ -65,7 +72,9 @@ APK 不含模型权重。应用按文件大小和 SHA-256 校验上表中的文�
 
 浏览器开发页通过本机 audio.cpp 运行 DotTTS，读取创作工坊 `TTS模型/dots.tts/` 里的两个 Q8 文件。中文转录和音频处理需要 `sherpa-onnx==2.0.1` 和 `numpy`，可用 `JISHENG_PREVIEW_PYTHON_PATH` 指向已有环境。开发作品保存在本机用户应用数据的 `Jisheng/Development`。手机 APK 无联网权限。
 
-Android 的主界面只从本地 HTTPS 资源映射加载，消息通道绑定到该界面。开发服务的 `POST /api/state` 返回草稿、作品和任务编号，`POST /api/start` 接受加载 `{kind:"load",data:{}}`、配音 `{kind:"tts",data:{text,voice,loadId}}`、声音编辑 `{kind:"edit",data:{sourceId,text,style,speed}}` 或转录 `{kind:"asr",data:{id}}`，`POST /api/job` 按 `{id}` 查询进度。这些接口只接受开发页同源请求。
+Android 的主界面只从本地 HTTPS 资源映射加载，消息通道绑定到该界面。开发服务的 `POST /api/state` 返回草稿、作品和队列，`POST /api/start` 接受加载 `{kind:"load",data:{}}`、配音 `{kind:"tts",data:{text,voice,loadId}}`、声音编辑 `{kind:"edit",data:{sourceId,text,style,speed}}` 或转录 `{kind:"asr",data:{id}}`，`POST /api/job` 按 `{id}` 查询进度。这些接口只接受开发页同源请求。
+
+批量提交示例为 `{kind:"tts",data:{voice:0,autoLoad:true},texts:["第一条","第二条"]}`。`POST /api/queue` 返回运行中和等待中的任务及最近结果。`POST /api/cancel` 传 `{id}` 取消当前任务，传 `{id,waiting:true}` 只移除尚在等待的任务。可运行 `python -X utf8 tests/check_queue_api.py` 和 `python -X utf8 tests/check_mobile_queue.py` 验证调度和手机预览交互。
 
 手机开发页另支持 `{kind:"design",data:{text,description}}` 和 `{kind:"clone",data:{text,refId,transcript,language,cloneModel}}`。克隆的 `cloneModel` 可以为 `instruct` 或 `base`，旧草稿默认 Instruct。开发服务直接使用共享模型仓库中的 Instruct 和创作工坊中的 Base，通过创作工坊现有 audio.cpp v0.9.8 CPU 程序生成。开发工具和大模型均不进入 APK。缺少文件时提示对应模型未就绪。运行 `python -X utf8 tests/check_web.py --ui-only` 可快速检查四个页面的交互。运行 `python -X utf8 tests/check_web.py --studio` 可追加实际合成、导入与转录检查。`python -X utf8 tests/check_mobile_flows.py` 使用临时目录和测试音频检查窄屏、预设和录音复用，无需加载大模型。开发服务的运行、错误日志分别在 `logs/normal.log` 和 `logs/error.log`。共用控件见 [通用组件说明](通用组件说明.md)。
 

@@ -310,7 +310,61 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .rhythm-fields .ref-heading{justify-content:space-between}
 #phoneApp .rhythm-fields .library-options{margin-top:0}
 #phoneApp input[type=range]{width:100%;margin:0;accent-color:var(--blue);min-height:30px}
-#phoneApp .voice-dock{padding:0 15px 8px}
+#phoneApp .voice-dock{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;padding:0 15px 8px;
+}
+#phoneApp .voice-dock:has(#generate[hidden]) #open-queue,
+#phoneApp .voice-dock #generate:is(.model-loading,.job-active){grid-column:1/-1}
+#phoneApp #open-queue{
+  display:flex;align-items:center;justify-content:center;gap:7px;
+  border-radius:14px;padding:8px 13px;min-height:49px;color:var(--blue);font-size:.94rem;
+}
+#phoneApp #open-queue:has(#queue-count:not([hidden])){background:var(--mint);color:var(--green);border-color:#2a6055}
+#phoneApp #queue-count{
+  font-size:.81rem;font-weight:500;color:#11362f;background:var(--green);
+  min-width:1.64em;border-radius:2em;line-height:1.64;padding-inline:5px;font-variant-numeric:tabular-nums;
+}
+#phoneApp #queue-progress{
+  grid-column:1/-1;display:flex;align-items:center;gap:8px;padding-inline:2px;font-size:.86rem;color:var(--muted);
+}
+#phoneApp #queue-progress::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--green);flex:none}
+#phoneApp #queue-stage{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#phoneApp #queue-waiting{flex:none}
+#phoneApp #task-queue{display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr)}
+#phoneApp #task-queue h3{color:var(--muted);font-size:.92rem;font-weight:400}
+#phoneApp #task-queue h3:not(:first-child){margin-top:10px}
+#phoneApp .task-row{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:5px 8px;
+  padding:12px 13px;background:var(--field);border:1px solid var(--rule);border-radius:15px;
+}
+#phoneApp .task-row[data-state="running"]{background:#193531;border-color:#377162}
+#phoneApp .task-row>:not(button){grid-column:1}
+#phoneApp .task-name{display:flex;gap:7px;align-items:center;font-size:.96rem;min-width:0;overflow-wrap:anywhere}
+#phoneApp .task-name svg{color:var(--blue)}
+#phoneApp .task-row p{margin:0;overflow-wrap:anywhere}
+#phoneApp .task-row .task-text{
+  color:var(--text);font-size:.95rem;line-height:1.5;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
+}
+#phoneApp .task-row .task-status{color:var(--muted);font-size:.83rem}
+#phoneApp .task-row[data-state="running"] :is(.task-status,svg),
+#phoneApp .task-row[data-state="ok"] .task-status{color:var(--green)}
+#phoneApp .task-row[data-state="error"] .task-status{color:var(--danger)}
+#phoneApp .task-row button{
+  grid-area:1/2/4;align-self:center;min-width:48px;min-height:44px;padding-inline:7px;
+  background:transparent;font-size:.92rem;color:var(--blue);border-color:#ffffff24;
+}
+#phoneApp .task-row[data-state="running"] button{color:var(--danger)}
+#phoneApp #task-queue .queue-empty{padding:28px 0;text-align:center;font-size:1rem}
+#phoneApp #dialog-body>#task-queue{flex-shrink:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+#phoneApp .batch-voice{display:flex;align-items:center;gap:7px;color:var(--green);overflow-wrap:anywhere}
+#phoneApp .ref-fields.batch-fields{gap:10px}
+#phoneApp #dialog-body .ref-fields.batch-fields>label{grid-template-columns:minmax(0,1fr);gap:9px}
+#phoneApp #batch-count{text-align:right;display:block}
+#phoneApp #batch-text[aria-invalid=true]{border-color:var(--danger)}
+@container (max-width:350px){
+  #phoneApp #open-queue{gap:5px;padding-inline:9px}
+  #phoneApp #open-queue .tool-icon{display:none}
+}
 #phoneApp #activity{
   position:absolute;
   z-index:10;

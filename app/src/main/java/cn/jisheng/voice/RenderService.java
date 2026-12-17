@@ -2,7 +2,6 @@ package cn.jisheng.voice;
 
 import android.app.*;
 import android.content.Intent;
-import android.content.pm.ServiceInfo;
 import android.os.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -13,164 +12,169 @@ import java.util.concurrent.atomic.AtomicBoolean;
 // The UI and model runtimes never share a process. A stuck native call can be
 // cancelled without losing the edit buffer, completed WAVs, or the current activity.
 public final class RenderService extends Service {
-    private static final String CHANNEL="render";
-    private static final int NOTIFICATION=12;
-    private final AtomicBoolean done = new AtomicBoolean();
+    static final int RUN = 1;
+    static final int CANCEL = 2;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final Messenger endpoint = new Messenger(new Handler(Looper.getMainLooper(), this::accept));
+    private Messenger replies;
+    private final AtomicBoolean done = new AtomicBoolean(true);
     private volatile long lastStep;
-    private volatile String label="准备中";
-    private String job;
-    private String jobKind, takeId;
-    private Thread worker;
-    private PowerManager.WakeLock wake;
-    private static final long IDLE_MS = 180_000;
+    private String job, jobKind;
     private DotEngine meanFlow;
     private String loadId;
-    private final Runnable expire = this::stopSelf;
+    private int loadedThreads, loadedSeed;
 
     private void releaseMeanFlow() {
-        if (meanFlow!=null) meanFlow.close();
-        meanFlow=null;
-        loadId=null;
+        if (meanFlow != null) meanFlow.close();
+        meanFlow = null;
+        loadId = null;
     }
 
-    @Override public IBinder onBind(Intent i) { return null; }
-    @Override public void onCreate() {
-        super.onCreate();
-        getSystemService(NotificationManager.class).createNotificationChannel(
-                new NotificationChannel(CHANNEL,"本地音频处理",NotificationManager.IMPORTANCE_LOW));
+    @Override public IBinder onBind(Intent intent) { return endpoint.getBinder(); }
+
+    private boolean accept(Message message) {
+        Bundle request = message.getData();
+        if (message.what == CANCEL) {
+            if (Objects.equals(job, request.getString("id"))) {
+                boolean generation = !"load".equals(jobKind) && !"asr".equals(jobKind);
+                abort(generation ? "cancelled" : "error", "load".equals(jobKind) ? "已取消加载" : "已取消任务");
+            }
+            return true;
+        }
+        if (message.what != RUN || !done.compareAndSet(true, false)) return false;
+        replies = message.replyTo;
+        job = request.getString("id");
+        jobKind = request.getString("kind");
+        step("load".equals(jobKind) ? "正在加载 DotTTS MeanFlow…" : "正在本机处理音频");
+        main.postDelayed(guard, 2000);
+        new Thread(() -> run(request), "OfflineVoice").start();
+        return true;
     }
-    private Notification notice() {
-        PendingIntent show=PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class),
-                PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this,CHANNEL).setSmallIcon(R.drawable.ic_progress)
-                .setContentTitle(getString(R.string.app_name)).setContentText(label).setContentIntent(show)
-                .setOngoing(true).setOnlyAlertOnce(true).build();
+
+    private void report(String state, String info, String takeId) {
+        Message result = Message.obtain();
+        Bundle status = result.getData();
+        status.putString("id", job);
+        status.putString("state", state);
+        status.putString("info", info);
+        status.putString("takeId", takeId);
+        if ("ok".equals(state) || "loaded".equals(state)) status.putString("loadId", loadId);
+        try { replies.send(result); }
+        catch (RemoteException e) { android.util.Log.w("Jisheng", "队列服务已断开", e); }
     }
-    private synchronized void report(String state,String info) {
-        try {
-            if(done.get() && state.equals("busy")) return;
-            JSONObject status=new JSONObject().put("job",job).put("state",state).put("info",info)
-                    .put("kind",jobKind).put("updated",System.currentTimeMillis());
-            if ("ok".equals(state)) status.put("takeId",takeId);
-            if (meanFlow!=null && ("loaded".equals(state) || "ok".equals(state)))
-                status.put("loadId",loadId).put("expires",System.currentTimeMillis()+IDLE_MS);
-            Library.save(Library.status(this),status);
-        } catch(Exception e) { android.util.Log.e("Jisheng","状态保存失败",e); }
-    }
+
     private void step(String text) {
-        label=text;
-        lastStep=SystemClock.elapsedRealtime();
-        report("busy",text);
+        lastStep = SystemClock.elapsedRealtime();
+        report("busy", text, null);
     }
-    private void finish(String state,String msg) {
-        if(!done.compareAndSet(false,true)) return;
-        main.post(()->{
-            main.removeCallbacks(guard);
-            if(wake != null && wake.isHeld()) wake.release();
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            worker=null;
-            report(state,msg);
-            if (meanFlow!=null && !"error".equals(state)) main.postDelayed(expire,IDLE_MS);
-            else stopSelf();
-        });
+
+    private void finish(String state, String msg, String takeId) {
+        if (!done.compareAndSet(false, true)) return;
+        main.removeCallbacks(guard);
+        report(state, msg, takeId);
     }
-    private void abort(String msg) {
-        if (!done.compareAndSet(false,true)) return;
-        report("error",msg);
+
+    // Publishing a WAV and acknowledging it are one operation with respect to cancel.
+    private synchronized void publish(File wav, JSONObject meta, String info) throws Exception {
+        if (done.get()) return;
+        Library.commit(this, wav, meta);
+        clean(wav.getParentFile());
+        finish("ok", info, meta.getString("id"));
+    }
+
+    private synchronized void abort(String state, String msg) {
+        if (!done.compareAndSet(false, true)) return;
+        // The dispatcher waits for binder death before starting a replacement.
+        try {
+            Library.save(Library.status(this), new JSONObject().put("id", job).put("state", state).put("info", msg));
+        } catch (Exception e) { android.util.Log.e("Jisheng", "状态保存失败", e); }
         android.os.Process.killProcess(android.os.Process.myPid());
     }
-    private final Runnable guard=new Runnable(){
-        @Override public void run(){
-            if(done.get()) return;
+
+    private final Runnable guard = new Runnable() {
+        @Override public void run() {
+            if (done.get()) return;
             long rss = Debug.getNativeHeapAllocatedSize();
-            try (BufferedReader r=new BufferedReader(new FileReader("/proc/self/statm"))) {
-                rss=Long.parseLong(r.readLine().split(" ")[1])*android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE);
-            } catch(Exception ignored){}
-            if(rss>=7_400_000_000L || Models.memory(RenderService.this).lowMemory) {
-                abort("可用内存不足，已停止任务。请关闭其他应用后重试。"); return;
+            try (BufferedReader r = new BufferedReader(new FileReader("/proc/self/statm"))) {
+                rss = Long.parseLong(r.readLine().split(" ")[1]) * android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE);
+            } catch (Exception ignored) {}
+            if (rss >= 7_400_000_000L || Models.memory(RenderService.this).lowMemory) {
+                abort("error", "可用内存不足，已停止任务。请关闭其他应用后重试。");
+                return;
             }
-            if(SystemClock.elapsedRealtime()-lastStep>600_000) { abort("处理超时，已释放模型。请缩短台词重试。"); return; }
-            report("busy",label);
-            main.postDelayed(this,2000);
+            if (SystemClock.elapsedRealtime() - lastStep > 600_000) {
+                abort("error", "处理超时，已释放模型。请缩短台词重试。");
+                return;
+            }
+            main.postDelayed(this, 2000);
         }
     };
-    @Override public int onStartCommand(Intent intent,int flags,int id) {
-        if(intent==null) {stopSelf(); return START_NOT_STICKY;}
-        if("cancel".equals(intent.getAction())) {
-            if(worker!=null && Objects.equals(job,intent.getStringExtra("job")))
-                abort(intent.getBooleanExtra("loading",false) ? "已取消加载" : "已取消任务");
-            if(worker==null) stopSelf();
-            return START_NOT_STICKY;
-        }
-        if(worker!=null) return START_NOT_STICKY;
-        main.removeCallbacks(expire);
-        done.set(false);
-        job=intent.getStringExtra("job");
-        jobKind=intent.getAction();
-        takeId=null;
-        label="load".equals(intent.getAction()) ? "正在加载 DotTTS MeanFlow…" : "正在本机处理音频";
-        if(Build.VERSION.SDK_INT>=29) startForeground(NOTIFICATION,notice(),
-                Build.VERSION.SDK_INT>=35 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING : ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
-        else startForeground(NOTIFICATION,notice());
-        wake=getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"Jisheng:Render");
-        wake.acquire(3600000L);
-        step(label);
-        main.postDelayed(guard,2000);
-        worker=new Thread(()->{
-            try {
-                File temp=new File(getFilesDir(),"work");
-                temp.mkdirs();
-                clean(temp);
-                JSONObject meta=new JSONObject(intent.getStringExtra("meta"));
-                // Never overlap MeanFlow with Edit, FireRed or transcription.
-                if (!"tts".equals(intent.getAction())) releaseMeanFlow();
-                if ("load".equals(intent.getAction())) {
-                    Models.check(this,0);
-                    meanFlow=new DotEngine(Models.path(this,0),DotEngine.DOTS,meta,"mf");
-                    loadId=job;
-                    finish("loaded","模型已加载");
-                } else if ("asr".equals(intent.getAction())) {
-                    step("正在转录中文语音");
-                    Models.check(this,false);
-                    String text=Transcriber.transcribe(this,Library.file(this,meta.getString("id"),".wav"));
-                    if(text.trim().isEmpty()) throw new IOException("未识别到语音");
-                    finish("transcribed",text);
-                } else if ("design".equals(intent.getAction()) || "clone".equals(intent.getAction())) {
-                    studio(meta,temp);
-                    takeId=meta.getString("id");
-                    finish("ok",meta.getString("name")+"已保存到作品");
-                } else {
-                    if ("tts".equals(jobKind) && (meanFlow==null || !loadId.equals(intent.getStringExtra("loadId"))))
-                        throw new IOException("模型已释放，请重新加载");
-                    try {
-                        if ("edit".equals(jobKind)) edit(meta,temp);
-                        else render(meta,temp);
-                        takeId=meta.getString("id");
-                    } finally {
-                        clean(temp);
-                    }
-                    finish("ok","edit".equals(jobKind) ? "声音编辑已保存到作品" : "配音已保存到作品");
-                }
-            } catch(Throwable e) {
-                android.util.Log.e("Jisheng","处理失败",e);
-                String msg=e.getMessage();
-                if(e instanceof OutOfMemoryError) msg="内存不足，请关闭其他应用后重试";
-                if(msg==null) msg=e.getClass().getSimpleName();
-                finish("error",msg.substring(0,Math.min(220,msg.length())));
+
+    private void prepareMeanFlow(JSONObject meta, Bundle request) throws Exception {
+        JSONObject tuning = meta.optJSONObject("tuning");
+        int threads = tuning == null ? 4 : tuning.optInt("mfThreads", 4);
+        int seed = tuning == null ? 1234 : tuning.optInt("seed", 1234);
+        if ("tts".equals(jobKind)) {
+            if (!request.getBoolean("autoLoad")) {
+                if (meanFlow == null || !loadId.equals(request.getString("loadId")))
+                    throw new IOException("模型已释放，请重新加载");
+                return;
             }
-        },"OfflineVoice");
-        worker.start();
-        return START_NOT_STICKY;
+            if (meanFlow != null && threads == loadedThreads && seed == loadedSeed) return;
+        }
+        releaseMeanFlow();
+        step("正在加载 DotTTS MeanFlow…");
+        Models.check(this, 0);
+        meanFlow = new DotEngine(Models.path(this, 0), DotEngine.DOTS, meta, "mf");
+        loadedThreads = threads;
+        loadedSeed = seed;
+        loadId = job;
     }
+
+    private void run(Bundle request) {
+        File temp = new File(getFilesDir(), "work");
+        try {
+            temp.mkdirs();
+            clean(temp);
+            JSONObject meta = new JSONObject(request.getString("meta"));
+            if ("tts".equals(jobKind) || "load".equals(jobKind)) prepareMeanFlow(meta, request);
+            else releaseMeanFlow();
+            switch (jobKind) {
+                case "load":
+                    finish("loaded", "模型已加载", null);
+                    break;
+                case "asr":
+                    step("正在转录中文语音");
+                    Models.check(this, false);
+                    String text = Transcriber.transcribe(this, Library.file(this, meta.getString("id"), ".wav"));
+                    if (text.trim().isEmpty()) throw new IOException("未识别到语音");
+                    finish("transcribed", text, null);
+                    break;
+                case "design":
+                case "clone":
+                    studio(meta, temp);
+                    break;
+                case "edit": edit(meta, temp); break;
+                case "tts": render(meta, temp); break;
+                default: throw new IOException("无效任务");
+            }
+        } catch (Throwable e) {
+            android.util.Log.e("Jisheng", "处理失败", e);
+            clean(temp);
+            releaseMeanFlow();
+            String msg = e.getMessage();
+            if (e instanceof OutOfMemoryError) msg = "内存不足，请关闭其他应用后重试";
+            if (msg == null) msg = e.getClass().getSimpleName();
+            finish("error", msg.substring(0, Math.min(220, msg.length())), null);
+        }
+    }
+
     @Override public void onDestroy() {
-        main.removeCallbacks(expire);
         main.removeCallbacks(guard);
-        if(wake!=null && wake.isHeld()) wake.release();
+        if (!done.get()) android.os.Process.killProcess(android.os.Process.myPid());
+        else releaseMeanFlow();
         super.onDestroy();
-        android.os.Process.killProcess(android.os.Process.myPid());
     }
-    @Override public void onTimeout(int startId,int type) { abort("系统已停止超时的任务"); }
     private static void clean(File dir) {
         File[] files=dir.listFiles();
         if(files!=null) for(File f:files) f.delete();
@@ -191,7 +195,7 @@ public final class RenderService extends Service {
             engine.render(m.getString("text").trim(),reference,m.optString("transcript").trim(),
                     m.optString("description").trim(),wav);
         }
-        Library.commit(this,wav,m);
+        publish(wav, m, m.getString("name") + "已保存到作品");
     }
     private void render(JSONObject m,File folder) throws Exception {
         String text=m.getString("text").trim();
@@ -208,7 +212,7 @@ public final class RenderService extends Service {
         step("正在保存 WAV");
         File out=new File(folder,"mix.wav");
         m.put("segmentFrames",new JSONArray(Wave.join(parts,out,0)));
-        Library.commit(this,out,m);
+        publish(out, m, "edit".equals(jobKind) ? "声音编辑已保存到作品" : "配音已保存到作品");
     }
     private void synthesize(JSONObject m,File folder,List<String> lines,List<File> parts) throws Exception {
         File reference;

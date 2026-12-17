@@ -36,7 +36,7 @@ public final class MainActivity extends Activity {
     private static volatile boolean fileBusy;
     private WebView web;
     private WebMessagePort port;
-    private SharedPreferences prefs;
+    private RenderQueue queue;
     private int pickerId;
     private String pickerKind;
     private boolean pickerFolder;
@@ -44,7 +44,6 @@ public final class MainActivity extends Activity {
     private volatile Uri scannedFile;
     private volatile int scannedIndex = -1;
     private String exportId;
-    private String job;
     private int permissionRequest;
     private int recordingLimit;
     private boolean resumed;
@@ -53,8 +52,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        prefs = getSharedPreferences("studio", MODE_PRIVATE);
-        job = prefs.getString("job", "");
+        queue = RenderQueue.get(this);
         if (state != null) {
             pickerKind = state.getString("picker");
             pickerFolder = state.getBoolean("pickerFolder");
@@ -242,15 +240,17 @@ public final class MainActivity extends Activity {
             JSONObject data = call.optJSONObject("payload");
             if (data == null) data = new JSONObject();
             String action = call.getString("action");
-            if (message.length()>20_000 && !"rhythmLibrary".equals(action))
+            boolean batch = "start".equals(action) && data.has("texts");
+            if (!batch && message.length()>20_000 && !"rhythmLibrary".equals(action))
                 throw new IOException("请求大小超出限制");
             switch(action) {
                 case "start": reply(id,start(data),null); break;
-                case "job": reply(id,jobStatus(data.getString("id")),null); break;
+                case "job": reply(id,queue.status(data.getString("id")),null); break;
+                case "queue": reply(id,queue.snapshot(),null); break;
                 case "cancel":
-                    if (job.isEmpty() || !job.equals(data.getString("id"))) throw new IOException("任务已结束");
-                    startService(new Intent(this,RenderService.class).setAction("cancel").putExtra("job",job)
-                            .putExtra("loading","load".equals(prefs.getString("jobKind",""))));
+                    String target = data.getString("id");
+                    if (queue.cancel(target, data.optBoolean("waiting")))
+                        startService(new Intent(this, QueueService.class).putExtra("cancel", target));
                     reply(id,new JSONObject(),null);
                     break;
                 case "importScanned":
@@ -266,14 +266,18 @@ public final class MainActivity extends Activity {
                 default:
                     final int requestId = id;
                     final JSONObject payload = data;
-                    final String activeJob = job;
+                    final JSONObject queueState = "state".equals(action) ? queue.snapshot() : null;
                     if ("trim".equals(action) || "joinReference".equals(action) ||
                             "delete".equals(action) || "removeModel".equals(action)) {
                         ensureIdle();
-                        runFile(id,()->diskAction(action,payload,activeJob));
+                        if ("removeModel".equals(action) && payload.getInt("index")==0) {
+                            queue.clearModel();
+                            stopService(new Intent(this, QueueService.class));
+                        }
+                        runFile(id,()->diskAction(action,payload,queueState));
                     } else {
                         files.execute(()->{
-                            try { reply(requestId,diskAction(action,payload,activeJob),null); }
+                            try { reply(requestId,diskAction(action,payload,queueState),null); }
                             catch(Exception e) { reply(requestId,null,e); }
                         });
                     }
@@ -304,7 +308,7 @@ public final class MainActivity extends Activity {
         });
     }
 
-    private JSONObject diskAction(String action, JSONObject data, String activeJob) throws Exception {
+    private JSONObject diskAction(String action, JSONObject data, JSONObject queueState) throws Exception {
         switch(action) {
             case "state":
                 JSONArray modelList = new JSONArray();
@@ -312,12 +316,11 @@ public final class MainActivity extends Activity {
                     for (int i=0;i<Models.NAMES.length;i++)
                         modelList.put(new JSONObject().put("name",Models.NAMES[i]).put("installed",Models.installed(this,i)));
                 }
-                return new JSONObject().put("models",modelList).put("takes",new JSONArray(Library.takes(this)))
+                return queueState.put("models",modelList).put("takes",new JSONArray(Library.takes(this)))
                         .put("speakers",new JSONArray(Arrays.asList(Script.VOICES)))
                         .put("voiceLibrary",Library.read(voiceFile()))
                         .put("rhythmLibrary",Library.read(rhythmFile()))
-                        .put("draft",Library.read(draftFile())).put("job",activeJob)
-                        .put("jobKind",prefs.getString("jobKind","")).put("engine",Models.installed(this,Models.ASR));
+                        .put("draft",Library.read(draftFile())).put("engine",Models.installed(this,Models.ASR));
             case "voiceLibrary":
                 Library.save(voiceFile(),validateVoices(data));
                 return new JSONObject();
@@ -361,7 +364,6 @@ public final class MainActivity extends Activity {
             case "removeModel":
                 int index = data.getInt("index");
                 if(index < 0 || index >= Models.FILES.length) throw new IOException("无效模型");
-                if (index==0) stopService(new Intent(this,RenderService.class));
                 Files.delete(Models.path(this,index).toPath());
                 return new JSONObject();
             default: throw new IOException("不支持此操作");
@@ -532,12 +534,17 @@ public final class MainActivity extends Activity {
     }
 
     private void ensureIdle() throws IOException {
+        ensureInputAvailable();
+        if (!queue.empty()) throw new IOException("请等当前任务完成");
+    }
+
+    private void ensureInputAvailable() throws IOException {
         if (recorder!=null || permissionRequest!=0) throw new IOException("请先结束录音");
-        if (!job.isEmpty() || fileBusy || pickerKind != null) throw new IOException("请等当前任务完成");
+        if (fileBusy || pickerKind != null) throw new IOException("请等当前任务完成");
     }
 
     private JSONObject start(JSONObject request) throws Exception {
-        ensureIdle();
+        ensureInputAvailable();
         String kind = request.getString("kind");
         JSONObject input = request.getJSONObject("data");
         JSONObject meta;
@@ -565,11 +572,9 @@ public final class MainActivity extends Activity {
             }
         } else if ("tts".equals(kind)) {
             meta = normalize(input).put("speed",100).put("style","").put("preset",0).put("useStyle",false);
-            String script = meta.getString("text");
-            if (script.trim().isEmpty() || !script.codePoints().anyMatch(Character::isLetterOrDigit))
-                throw new IOException("请先输入台词");
             if (!Models.installed(this,0)) throw new IOException("请先导入 DotTTS MeanFlow");
-            if (input.optString("loadId").isEmpty()) throw new IOException("请先加载模型");
+            if (!input.optBoolean("autoLoad") && input.optString("loadId").isEmpty())
+                throw new IOException("请先加载模型");
             String refId = meta.getString("refId");
             boolean reference = !refId.isEmpty();
             if (reference) {
@@ -582,32 +587,17 @@ public final class MainActivity extends Activity {
         } else throw new IOException("无效任务");
         if ("tts".equals(kind)) meta.put("kind","tts");
         if (!kind.equals("asr")) meta.put("tuning",input.optJSONObject("tuning"));
-        job = Library.newId();
-        prefs.edit().putString("job",job).putString("jobKind",kind).putLong("submitted",System.currentTimeMillis()).apply();
-        try {
-            startForegroundService(new Intent(this,RenderService.class).setAction(kind).putExtra("job",job)
-                    .putExtra("loadId",input.optString("loadId"))
-                    .putExtra("meta",meta.toString()));
-            return new JSONObject().put("id",job);
-        } catch(Exception e) { clearJob(); throw e; }
-    }
-
-    private JSONObject jobStatus(String id) throws JSONException {
-        JSONObject status = Library.read(Library.status(this));
-        if (id.equals(status.optString("job"))) {
-            if (!"busy".equals(status.optString("state"))) {
-                if (id.equals(job)) clearJob();
-                return status;
+        JSONArray texts = request.has("texts") ? request.getJSONArray("texts") : null;
+        RenderQueue.Request submitted = queue.add(kind, meta, input, texts);
+        if (queue.isHead(submitted.id)) {
+            try { startForegroundService(new Intent(this, QueueService.class)); }
+            catch (RuntimeException e) {
+                queue.rollbackStart();
+                throw e;
             }
-            if (System.currentTimeMillis()-status.optLong("updated") <= 25000 && id.equals(job)) return status;
-        } else if (id.equals(job) && System.currentTimeMillis()-prefs.getLong("submitted",0) <= 25000) {
-            return new JSONObject().put("state","busy").put("info","正在准备本地引擎");
         }
-        if (id.equals(job)) clearJob();
-        return new JSONObject().put("state","error").put("info","任务已中断，请检查可用内存后重试");
+        return queue.snapshot().put("id", submitted.id);
     }
-
-    private void clearJob() { job = ""; prefs.edit().remove("job").remove("jobKind").apply(); }
 
     private interface Operation { JSONObject run() throws Exception; }
     private void runFile(int id, Operation operation) {
@@ -694,8 +684,9 @@ public final class MainActivity extends Activity {
     }
 
     private void pick(int id, JSONObject data) throws Exception {
-        ensureIdle();
         String kind = data.getString("kind");
+        if (modelIndex(kind) >= 0) ensureIdle();
+        else ensureInputAvailable();
         boolean folder = modelIndex(kind)>=0 && data.optBoolean("folder");
         Intent picker;
         if ("export".equals(kind)) {
@@ -840,6 +831,10 @@ public final class MainActivity extends Activity {
         super.onResume();
         web.onResume();
         resumed = true;
+        if (!queue.empty() && !queue.running()) {
+            try { startForegroundService(new Intent(this, QueueService.class)); }
+            catch (RuntimeException e) { android.util.Log.w("Jisheng", "暂时无法恢复音频队列", e); }
+        }
         // The permission callback can arrive before onResume.
         if (permissionRequest!=0 && checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED)
             openMicrophone(permissionRequest);

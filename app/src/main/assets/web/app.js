@@ -147,13 +147,18 @@
     }
   }
   let canTranscribe = false;
-  let section = "compose", showDetails = false, jobInfo = "";
+  let section = "compose", showDetails = false;
+  let activeTasks = [], recentTasks = [];
+  let supportsQueue = true;
+  let queueRevision = 0;
+  const taskNames = {tts:"配音", design:"音色设计", clone:"声音克隆", edit:"声音编辑", load:"加载模型", asr:"转录"};
+  const taskIcons = {tts:"voice", design:"design", clone:"clone", edit:"edit", load:"model", asr:"text"};
   let working = false, pendingTimer = 0, jobTimer = 0, fileMode = "", referencePick = false;
   const dialog = get("voice-dialog");
   const audio = new Audio();
   // Keep source switching locked until the selected document has been read and applied.
   async function usingDemoFiles(action) {
-    if (working || job) throw new Error("请等当前任务完成");
+    if (working || recognizing()) throw new Error("请等当前任务完成");
     working=true;
     updateJobButton();
     try {
@@ -302,19 +307,49 @@
     run.style.removeProperty("--loaded");
     run.removeAttribute("aria-label");
   }
+  function recognizing() { return activeTasks[0]?.kind==="asr"; }
+  function setQueue(data) {
+    activeTasks=data.queue;
+    if (data.recent) recentTasks=data.recent;
+    job=activeTasks[0]?.id || "";
+    loadingModel=activeTasks[0]?.kind==="load";
+    setLoadedSession(job ? {} : data);
+  }
+  function updateQueueEntry() {
+    const active=activeTasks[0];
+    const count=get("queue-count");
+    count.textContent=activeTasks.length;
+    count.hidden=!active;
+    get("open-queue").hidden=!supportsQueue || recognizing() || (!active && !mainPages.includes(page));
+    get("queue-progress").hidden=!active || loadingModel || recognizing();
+    if (active) {
+      const stage=active.info?.replace(/ · 本机 CPU(?: · \d+ 秒)?$/, "") || "正在准备…";
+      get("queue-stage").textContent=taskNames[active.kind]+" · "+stage;
+      get("queue-waiting").textContent=activeTasks.length>1 ? "等待 "+(activeTasks.length-1)+" 项" : "";
+    }
+    if (dialog.open && get("task-queue")) renderQueue();
+  }
   function updateJobButton() {
     const run = get("generate");
-    run.hidden = (page==="works" || page==="models") && !job;
+    const nested=!mainPages.includes(page);
+    const enqueue=get("queue-submit");
+    const exclusive=recognizing();
+    run.hidden = nested && !exclusive;
     const index = requiredModelIndex();
     const missing = index!==null && !models[index]?.installed;
     const noVoice = page==="compose" && !usesReference() && draft.voice<0;
     const needsLoad = page==="compose" && !loadId;
-    run.disabled = working || (!job && (missing ? !models[index] : !needsLoad && noVoice));
+    const unavailable=missing ? !models[index] || !!job : noVoice && (!needsLoad || !!job);
+    run.disabled = working || (!loadingModel && !exclusive && unavailable);
+    enqueue.hidden = !supportsQueue || !loadingModel || nested;
+    enqueue.disabled = working || unavailable;
     const recognitionAvailable = canTranscribe || !!models[asrIndex];
     get("edit-asr").disabled=working || !!job || !edit.sourceId || !recognitionAvailable;
-    for (const field of get("edit-page").querySelectorAll(":scope > .form-section")) field.inert=working || !!job;
+    for (const field of get("edit-page").querySelectorAll(":scope > .form-section")) field.inert=exclusive;
     get("clone-asr").disabled=working || !!job || !studio.clone.refId || !recognitionAvailable;
-    run.classList.toggle("job-active",!!job && !loadingModel);
+    updateQueueEntry();
+    run.classList.toggle("job-active",exclusive || (!supportsQueue && !!job));
+    if (!supportsQueue && job) run.disabled=working;
     if (loadingModel) {
       if (!loadMeter) startLoadMeter();
       if (loadMeter.cancelling) run.disabled = true;
@@ -322,15 +357,13 @@
       return;
     }
     stopLoadMeter();
-    if (job) {
-      const stage=jobInfo.replace(/ · 本机 CPU(?: · \d+ 秒)?$/, "");
-      const submitted=Number(job.split("-")[0]);
-      const elapsed=Math.floor((Date.now()-submitted)/1000);
-      const label=elapsed>0 && elapsed<86400 ? stage+" · "+elapsed+" 秒" : stage;
-      run.replaceChildren(make("span",label),make("span","取消处理","load-action"));
+    if (exclusive) {
+      run.replaceChildren(make("span","正在转录"),make("span","取消处理","load-action"));
     }
+    else if (!supportsQueue && job) run.textContent="取消处理";
     else if (missing && !models[index]) run.textContent = "需要 64 位 ARM 手机";
     else if (missing) run.textContent = index===0 ? "导入模型" : "导入 "+modelFiles[index].shortName;
+    else if (job) run.textContent = "加入队列";
     else if (page==="edit") run.textContent = "生成新音频";
     else if (needsLoad) run.textContent = "加载模型";
     else run.textContent = page==="design" ? "生成音色试听" : page==="clone" ? "生成克隆配音" : "生成整段配音";
@@ -677,6 +710,8 @@
   }
   async function initialize(state) {
     const data = await updateState(state);
+    // A running preview server can serve new assets before its Python code restarts.
+    supportsQueue = !preview || Array.isArray(data.queue);
     Object.assign(studio,freshStudio());
     speakers = data.speakers || ["女声 1", "女声 2", "男声 1", "男声 2"];
     voiceLibrary.lite = data.voiceLibrary?.lite ?? speakers.slice(0,defaultVoiceCount).map((name,id)=>({id,name,hidden:false}));
@@ -702,8 +737,8 @@
       draft.refId = "";
       draft.transcript = "";
     }
-    job = data.job || "";
-    loadingModel = !!job && data.jobKind==="load";
+    queueRevision++;
+    setQueue({...data,queue:data.queue || (data.job ? [{id:data.job,kind:data.jobKind}] : []),recent:data.recent || []});
     showPage(page,{scope:workScope,pickFor:referencePick,details:showDetails});
     if (job) pollJob();
     else if (preview && !canTranscribe) status("本机转录组件未就绪，自动转录暂不可用。",true);
@@ -843,9 +878,11 @@
     return results.sort(workOrder.compare);
   }
 
-  function paintWorks(inline = false) {
+  function paintWorks(inline = false, keepCards = false) {
     const list = get(inline ? page+"-takes" : "takes");
     const picking = !inline && referencePick;
+    // Queue completions add new takes while another card may be playing or expanded.
+    const cards=keepCards && new Map([...list.children].map(card=>[card.dataset.takeId,card]));
     list.replaceChildren();
     if (picking && picking!=="edit") list.append(make("p","请选择 1 至 12 秒的音频作为参考音色。"));
     const visible=inline ? takes.filter(take=>takeSection(take)===page) : libraryResults();
@@ -887,6 +924,10 @@
     }
     const today=new Date().toDateString();
     for (const take of visible) {
+      if (cards && cards.has(take.id)) {
+        list.append(cards.get(take.id));
+        continue;
+      }
       const card = make("section",undefined,"voice-card");
       card.dataset.takeId = take.id;
       const created=new Date(take.time);
@@ -1389,7 +1430,8 @@
     },"voice-delete")));
   }
   async function fileAction(action,payload,label,onProgress) {
-    if (job || working) throw new Error("请等当前任务完成");
+    const input=action==="pick" && ["script","txt","ref","voice","wav"].includes(payload.kind);
+    if (working || (job && (!input || recognizing()))) throw new Error("请等当前任务完成");
     working = true;
     updateJobButton();
     status(label);
@@ -1563,8 +1605,8 @@
     showPage("works",{scope:"material",pickFor:referencePick});
   }
   async function pick(kind,folder=false,scanOnly=false,importFound=false) {
-    if (job || working) throw new Error("请等当前任务完成");
     const model=modelFiles.find(info=>info.kind===kind);
+    if (working || (job && (model || recognizing()))) throw new Error("请等当前任务完成");
     const target=page;
     if (preview) {
       if (model) return previewModelPicker(modelFiles.indexOf(model),folder);
@@ -1843,107 +1885,285 @@
       list.append(card);
     }
   }
-  async function startJob(kind,data,fillTranscript=false) {
-    if (job || working) throw new Error("请等当前任务完成");
+  function taskRow(item,state) {
+    const row=make("section",undefined,"task-row");
+    row.dataset.jobId=item.id;
+    row.dataset.state=state;
+    const label=taskNames[item.kind];
+    const name=make("div",undefined,"task-name");
+    name.append(tools.icon(taskIcons[item.kind]),item.name && item.name!==label ? label+" · "+item.name : label);
+    row.append(name);
+    if (item.text) row.append(make("p",item.text.trim(),"task-text"));
+    const detail=make("p","","task-status");
+    row.append(detail);
+    if (state==="running" || state==="waiting") {
+      const waiting=state==="waiting";
+      const remove=button(waiting?"移除":"取消",async ()=>{
+        remove.disabled=true;
+        try {
+          await cancelJob(item.id,waiting);
+        } finally {
+          remove.disabled=false;
+        }
+      });
+      row.append(remove);
+    } else if (state==="ok" && takes.some(t=>t.id===item.takeId)) {
+      row.append(button("查看",()=>{
+        showPage("works");
+        const card=[...get("takes").children].find(node=>node.dataset.takeId===item.takeId);
+        card?.scrollIntoView({block:"center"});
+      }));
+    }
+    return row;
+  }
+  function renderQueue() {
+    const list=get("task-queue");
+    // Keep existing controls under the user's finger while the engine updates progress.
+    const rows=new Map([...list.children].map(el=>[el.dataset.key,el]));
+    let index=0;
+    function place(key,create) {
+      const node=rows.get(key) || create();
+      node.dataset.key=key;
+      if (node!==list.children[index]) list.insertBefore(node,list.children[index] || null);
+      index++;
+      return node;
+    }
+    function heading(key,text) {
+      const h=place(key,()=>make("h3"));
+      if (h.textContent!==text) h.textContent=text;
+    }
+    function entry(item,state,detail) {
+      const key=state+"-"+item.id;
+      const row=place(key,()=>taskRow(item,state));
+      const text=row.querySelector(".task-status");
+      if (text.textContent!==detail) text.textContent=detail;
+    }
+    if (activeTasks.length) {
+      heading("current","进行中");
+      const first=activeTasks[0];
+      entry(first,"running",first.info || "正在准备…");
+      if (activeTasks.length>1) heading("pending","等待中 · "+(activeTasks.length-1));
+      activeTasks.slice(1).forEach((item,i)=>entry(item,"waiting","第 "+(i+1)+" 个等待任务"));
+    }
+    if (recentTasks.length) {
+      heading("recent","最近任务");
+      for (const item of recentTasks) {
+        const detail=item.state==="ok" ? "已完成" : item.state==="cancelled" ? "已取消" : "失败 · "+item.info;
+        entry(item,item.state,detail);
+      }
+    }
+    if (!index) place("empty",()=>make("p","暂无任务","queue-empty"));
+    while (list.children.length>index) list.lastElementChild.remove();
+  }
+  function openQueue() {
+    const list=make("div");
+    list.id="task-queue";
+    if (page==="compose") {
+      const footer=make("div",undefined,"ref-footer ref-single-action");
+      const batch=button("批量配音",openBatch,"voice-primary");
+      batch.id="open-batch";
+      footer.append(batch);
+      modal("任务队列",list,footer);
+    } else modal("任务队列",list);
+    renderQueue();
+    pollJob();
+  }
+  function composeRequest(text) {
+    const voiceName=currentVoices().find(row=>row.id===selectedVoiceId())?.name || "";
+    return {...draft,text,loadId,autoLoad:true,voice:Math.max(0,draft.voice),voiceName};
+  }
+  function openBatch() {
+    if (!models[0]) throw new Error("需要 64 位 ARM 手机");
+    if (!models[0].installed) {
+      if (job) throw new Error("请在队列完成后导入 MeanFlow");
+      return showModelImport(0);
+    }
+    if (preview && !localModels[0]?.installed) throw new Error("本机缺少配音模型，请切换到模拟数据");
+    if (!usesReference() && draft.voice<0) throw new Error("请先在配音页选择音色");
+    const voice=make("div",undefined,"batch-voice");
+    voice.append(tools.icon("voice"),composeRequest("").voiceName || "参考录音");
+    const fields=make("div",undefined,"ref-fields batch-fields");
+    const label=make("label","每行生成一条配音，空行会跳过");
+    const area=make("textarea");
+    Object.assign(area,{id:"batch-text",rows:7,value:draft.text,placeholder:"输入或粘贴多行台词"});
+    const count=make("output");
+    count.id="batch-count";
+    area.setAttribute("aria-describedby",count.id);
+    label.append(area);
+    fields.append(voice,label,count);
+    const actions=make("div",undefined,"ref-footer");
+    const back=button("返回",openQueue);
+    const submit=button("",async ()=>{
+      const texts=validate();
+      if (submit.disabled || working) return;
+      back.disabled=submit.disabled=area.readOnly=true;
+      try {
+        const submitted=await startJob("tts",composeRequest(""),{texts});
+        if (submitted && dialog.open && area.isConnected) openQueue();
+      } finally {
+        area.readOnly=back.disabled=false;
+        validate();
+      }
+    },"voice-primary");
+    submit.id="batch-submit";
+    function validate() {
+      const texts=[];
+      let error="",total=0;
+      const lines=area.value.split("\n");
+      for (const [index,line] of lines.entries()) {
+        const text=line.trim();
+        if (!text) continue;
+        total+=text.length;
+        if (text.length>1500) error="第 "+(index+1)+" 行超过 1500 字";
+        else if (!/[\p{L}\p{N}]/u.test(text)) error="第 "+(index+1)+" 行需要文字或数字";
+        else if (texts.length===100) error="一次最多提交 100 项任务";
+        else if (total>15000) error="台词总长度不能超过 15000 字";
+        if (error) break;
+        texts.push(text);
+      }
+      count.textContent=error || texts.length+" / 100 项 · "+total+" / 15000 字";
+      count.classList.toggle("visual-error",!!error);
+      area.setAttribute("aria-invalid",String(!!error));
+      submit.textContent=error || !texts.length ? "提交任务" : "提交 "+texts.length+" 项任务";
+      submit.disabled=!!error || !texts.length;
+      return texts;
+    }
+    area.oninput=validate;
+    actions.append(back,submit);
+    validate();
+    modal("批量配音",fields,actions);
+  }
+  async function cancelJob(id,waiting=false) {
+    try {
+      await api("cancel",{id,waiting});
+    } finally {
+      await pollJob();
+    }
+  }
+  let previousSubmission="",submittedAt=0;
+  async function startJob(kind,data,{fillTranscript,texts}={}) {
+    if (working || recognizing() || (job && (kind==="asr" || kind==="load"))) throw new Error("请等当前任务完成");
     if (kind==="asr" && !canTranscribe) {
       if (models[asrIndex]) return showModelImport(asrIndex);
       throw new Error("本机转录组件未就绪");
     }
+    const request=kind==="asr"?data:{...data,tuning:readTuning()};
+    const generating=kind!=="load" && kind!=="asr";
+    const fingerprint=JSON.stringify([kind,{...request,loadId:undefined},texts]);
+    if (job && fingerprint===previousSubmission && performance.now()-submittedAt<500) return false;
     stopAudio();
-    loadingModel=kind==="load";
-    jobInfo=kind==="asr" ? "正在转录" : "正在准备…";
-    working=true;updateJobButton();status("");
+    working=true;
+    updateJobButton();
+    status("");
     try {
-      job=(await api("start",{kind,data:kind==="asr"?data:{...data,tuning:readTuning()}})).id;
-      setLoadedSession();
+      if (generating) await saveDraft();
+      const result=await api("start",{kind,data:request,texts});
+      queueRevision++;
+      setQueue({queue:result.queue || [{id:result.id,kind}]});
       transcription=fillTranscript ? {target:fillTranscript,id:data.id} : null;
+      previousSubmission=fingerprint;
+      submittedAt=performance.now();
+      if (activeTasks.length>1 && !dialog.open) status("已加入队列，前面还有 "+(activeTasks.length-1)+" 项");
+    } finally {
+      working=false;
+      updateJobButton();
     }
-    finally { working=false;if (!job) loadingModel=false;updateJobButton(); }
     pollJob();
+    return true;
   }
   async function pollJob() {
     clearTimeout(jobTimer);
-    if (!job) return;
-    const id=job;
+    const version=++queueRevision;
+    let delay=loadingModel ? 250 : 650;
     try {
-      const update=await api("job",{id});
-      if (id!==job) return;
-      if (update.state==="busy") {
-        if (!loadingModel && update.info) {
-          jobInfo=update.info;
-          updateJobButton();
-        }
-        jobTimer=setTimeout(pollJob,loadingModel ? 250 : 800);
+      // Recognition belongs to the form which requested it, never the next queue item.
+      if (recognizing()) {
+        const result=await api("job",{id:job});
+        if (version!==queueRevision || result.state==="busy") return;
+        setQueue({queue:[]});
+        updateJobButton();
+        finishTranscription(result);
         return;
       }
-      const wasLoading = loadingModel;
-      job="";
-      loadingModel=false;
-      setLoadedSession(update);
-      if (update.state==="loaded" && loadId && loadMeter) {
+      const loadingId=loadingModel && job;
+      let data;
+      if (supportsQueue) data=await api("queue");
+      else {
+        const item=await api("job",{id:job});
+        const busy=item.state==="busy";
+        data={...item,queue:busy?[item]:[],recent:busy || loadingId ? [] : [item]};
+      }
+      if (version!==queueRevision) return;
+      const finished=data.recent.filter(item=>!recentTasks.some(old=>old.id===item.id));
+      if (finished.some(item=>item.state==="ok")) {
+        const state=await api("state");
+        if (version!==queueRevision) return;
+        if (supportsQueue) data=state;
+        await updateState(state);
+        if (page==="works") paintWorks(false,true);
+        else if (mainPages.includes(page)) paintWorks(true,true);
+      }
+      const loaded=loadingId && data.queue[0]?.id!==loadingId;
+      const result=loaded ? await api("job",{id:loadingId}) : null;
+      if (version!==queueRevision) return;
+      setQueue(data);
+      if (result?.state==="loaded" && loadId && loadMeter) {
+        updateQueueEntry();
+        get("queue-submit").hidden=true;
+        get("open-queue").hidden=true;
         clearInterval(loadMeter.timer);
         loadMeter.render(true);
-        const run = get("generate");
-        run.disabled = true;
+        const run=get("generate");
+        run.disabled=true;
         run.setAttribute("aria-label","模型已加载");
-        status("");
-        const completed = loadMeter;
-        setTimeout(() => {
-          if (loadMeter === completed) updateJobButton();
-        }, 480);
-        return;
+        const completed=loadMeter;
+        setTimeout(()=>{ if (loadMeter===completed) updateJobButton(); },480);
+      } else {
+        updateJobButton();
       }
-      updateJobButton();
-      if (update.state==="loaded") {
-        status(loadId ? "" : "模型已释放，请重新加载。");
-        return;
+      if (!dialog.open) {
+        if (result?.state==="error" && result.info!=="已取消加载") status(result.info,true);
+        else if (finished.length && !job) status(finished[0].info,finished[0].state==="error");
       }
-      const cancelled = wasLoading && update.info==="已取消加载";
-      if (update.state!=="transcribed" && (!dialog.open || editorASR || update.state==="error")) {
-        status(cancelled ? "" : update.info, update.state==="error" && !cancelled);
-      }
-      if (editorASR) {
-        const request=editorASR;
-        editorASR=null;
-        status("");
-        if (update.state==="transcribed") request.resolve(update.info);
-        else request.reject(new Error(update.info || "转录失败"));
-        return;
-      }
-      if (update.state==="ok") {
-        await updateState();
-        if (page==="works") paintWorks();
-        else if (takes.length && page===takeSection(takes[0])) {
-          stopAudio();
-          paintWorks(true);
-          if (!dialog.open) get(page+"-takes").querySelector(".voice-card")?.scrollIntoView({block:"nearest"});
-        }
-      }
-      if (update.state==="transcribed") {
-        status("");
-        const text=make("textarea",update.info);text.rows=5;text.setAttribute("aria-label","转录文本");
-        if (transcription) {
-          const {id,target}=transcription;
-          transcription=null;
-          if (target==="edit") {
-            text.maxLength=1500;
-            modal("核对音频原话",text,button("填入原话",()=>{
-              if (edit.sourceId!==id) throw new Error("原音频已变更，请重新识别");
-              if (!text.value.trim() || text.value.length>1500) throw new Error("原话需要 1 至 1500 字");
-              edit.text=text.value.trim();queueSave();showPage("edit");
-            },"voice-primary"));
-            return;
-          }
-          status("");
-          modal("核对录音原话",text,button("填入录音原话",()=>{
-            if (studio.clone.refId!==id) throw new Error("参考录音已变更，请重新转录");
-            if (!text.value.trim() || text.value.length>260) throw new Error("原话需要 1 至 260 字");
-            studio.clone.transcript=text.value.trim();queueSave();showPage("clone");
-          },"voice-primary"));
-          return;
-        }
-      }
-    } catch (error) { status(error.message,true);jobTimer=setTimeout(pollJob,1800); }
+    } catch (error) {
+      if (version!==queueRevision) return;
+      status(error.message,true);
+      delay=1800;
+    } finally {
+      if (version===queueRevision && job) jobTimer=setTimeout(pollJob,delay);
+    }
+  }
+  function finishTranscription(update) {
+    const source=transcription;
+    transcription=null;
+    status("");
+    if (editorASR) {
+      const request=editorASR;
+      editorASR=null;
+      if (update.state==="transcribed") request.resolve(update.info);
+      else request.reject(new Error(update.info || "转录失败"));
+      return;
+    }
+    if (update.state!=="transcribed") return status(update.info,true);
+    if (!source) return;
+    const {id,target}=source;
+    const text=make("textarea",update.info);
+    text.rows=5;
+    text.setAttribute("aria-label","转录文本");
+    if (target==="edit") {
+      text.maxLength=1500;
+      modal("核对音频原话",text,button("填入原话",()=>{
+        if (edit.sourceId!==id) throw new Error("原音频已变更，请重新识别");
+        if (!text.value.trim() || text.value.length>1500) throw new Error("原话需要 1 至 1500 字");
+        edit.text=text.value.trim();queueSave();showPage("edit");
+      },"voice-primary"));
+      return;
+    }
+    modal("核对录音原话",text,button("填入录音原话",()=>{
+      if (studio.clone.refId!==id) throw new Error("参考录音已变更，请重新转录");
+      if (!text.value.trim() || text.value.length>260) throw new Error("原话需要 1 至 260 字");
+      studio.clone.transcript=text.value.trim();queueSave();showPage("clone");
+    },"voice-primary"));
   }
   let auditionButton=null;
   function resetAudition() {
@@ -2023,7 +2243,6 @@
       setLoadedSession();
       stopLoadMeter();
       transcription=null;
-      jobInfo="";
       status("");
       designPresets=buildDesignPresets();
       await initialize(state);
@@ -2078,14 +2297,14 @@
   attach("clear-clone",()=>{
     stopAudio();studio.clone.refId="";studio.clone.transcript="";queueSave();paintStudio();
   });
-  attach("clone-asr",()=>startJob("asr",{id:studio.clone.refId},"clone"));
+  attach("clone-asr",()=>startJob("asr",{id:studio.clone.refId},{fillTranscript:"clone"}));
   attach("choose-edit",()=>showPage("works",{pickFor:"edit"}));
   attach("import-edit",()=>pick("wav"));
   attach("trim-edit",()=>trimForEdit(editSource()));
   attach("clear-edit",()=>{
     stopAudio();clearEditSource();paintEdit();queueSave();updateJobButton();
   });
-  attach("edit-asr",()=>startJob("asr",{id:edit.sourceId},"edit"));
+  attach("edit-asr",()=>startJob("asr",{id:edit.sourceId},{fillTranscript:"edit"}));
   get("edit-text").oninput=event=>{
     edit.text=event.target.value;
     get("edit-count").textContent=edit.text.length+" / 1500";
@@ -2113,8 +2332,11 @@
     changeDraft("text",event.target.value);scriptCount();
   };
   get("reference-text").oninput=event=>changeDraft("transcript",event.target.value);
+  get("open-queue").prepend(tools.icon("lines"));
+  attach("open-queue",openQueue);
+  attach("queue-submit",submitGeneration);
   attach("generate",async ()=>{
-    if (job) {
+    if (loadingModel || recognizing() || (!supportsQueue && job)) {
       const current = job;
       if (loadingModel && loadMeter) {
         loadMeter.cancelling = true;
@@ -2122,7 +2344,7 @@
         updateJobButton();
       }
       try {
-        await api("cancel",{id:current});
+        await cancelJob(current);
       } catch (error) {
         if (current !== job) return;
         if (loadMeter) loadMeter.cancelling = false;
@@ -2131,6 +2353,10 @@
       }
       return;
     }
+    return submitGeneration();
+  });
+  async function submitGeneration() {
+    if (working || recognizing()) return;
     const modelIndex=requiredModelIndex();
     if (modelIndex!==null && !models[modelIndex]?.installed) return showModelImport(modelIndex);
     if (preview && !localModels[modelIndex]?.installed) {
@@ -2144,25 +2370,16 @@
       if (!/[\p{L}\p{N}]/u.test(edit.text)) throw new Error("请填写或识别音频原话");
       if (source.duration>60000 && source.text!==edit.text) throw new Error("长音频请保留原分段台词，或先裁剪到 60 秒内");
       if (!hasAdjustments(edit)) throw new Error("请调整语气或语速");
-      const form={...edit};
-      await saveDraft();
-      return startJob("edit",form);
+      return startJob("edit",{...edit});
     }
-    if (kind==="compose" && !loadId) return startJob("load",{});
-    const form=isStudio(kind) ? {...studio[kind]} : {...draft};
-    if (kind==="compose") {
-      form.loadId = loadId;
-      form.voice = Math.max(0,draft.voice);
-      form.voiceName = currentVoices().find(row=>row.id===selectedVoiceId())?.name || "";
-    }
+    if (kind==="compose" && !loadId && !job) return startJob("load",{});
+    const form=isStudio(kind) ? {...studio[kind]} : composeRequest(draft.text);
     if (kind==="design" && !form.description.trim()) throw new Error("请填写音色描述");
     if (kind==="clone" && !form.refId) throw new Error("请先录制、导入或选取参考录音");
     if (kind==="clone" && !form.transcript.trim()) throw new Error("请填写录音原话，或先自动转录");
     if (!/[\p{L}\p{N}]/u.test(form.text)) throw new Error("请先输入台词");
-    status("");
-    await saveDraft();
     await startJob(isStudio(kind)?kind:"tts",form);
-  });
+  }
   attach("close-dialog",()=>dialog.close());
   dialog.addEventListener("close",()=>{ if (activePlayer?.range || auditionButton) stopAudio(); });
   for (const [id,name] of Object.entries({
@@ -2217,7 +2434,10 @@
   attach("pick-reference",()=>showPage("works",{pickFor:"compose"}));
   attach("reset-reference",()=>{ draft.refId="";draft.transcript="";queueSave();paintCompose();updateJobButton();});
   window.addEventListener("pagehide",flushDraft);
-  document.addEventListener("visibilitychange",()=>{ if (document.hidden) { audio.pause();resetAudition();flushDraft(); } });
+  document.addEventListener("visibilitychange",()=>{
+    if (document.hidden) { audio.pause();resetAudition();flushDraft(); }
+    else if (job) pollJob();
+  });
   async function uploadWave(file,mode,originalName=file.name) {
     const response=await fetch(previewPath+"/api/upload",{
       method:"POST",headers:{"Content-Type":"audio/wav","X-File-Name":encodeURIComponent(originalName),"X-Import-Kind":mode},body:file
@@ -2245,6 +2465,7 @@
   window.jishengCloseDialog = () => {
     if (window.AndroidFilePicker?.back(root)) return true;
     if (editor.stepBack()) return true;
+    if (dialog.open && get("batch-text")) { if (!working) openQueue(); return true; }
     if (dialog.open) { dialog.close(); return true; }
     if (page!==section) { showPage(section); return true; }
     return false;
