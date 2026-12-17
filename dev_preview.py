@@ -211,14 +211,19 @@ def edit_settings(data, render=False):
         raise ValueError("语速请输入 80 到 130 之间的整数")
     if type(preset) is not int or not -1 <= preset <= 2_147_483_647:
         raise ValueError("风格编号无效")
+    source_job = checked_text(data.get("sourceJobId", ""), 100)
     meta = dict(kind="edit", name="声音编辑", speed=speed, preset=preset,
                 sourceId=checked_text(data.get("sourceId",""),100),
-                text=checked_text(data.get("text",""),1500),
+                text="" if render and source_job else checked_text(data.get("text",""),1500),
                 style=checked_text(data.get("style",""),80))
+    if source_job:
+        if meta["sourceId"]:
+            raise ValueError("请只选择一个音频或任务作为编辑来源")
+        meta["sourceJobId"] = source_job
     if render:
-        if not meta["sourceId"]:
+        if not source_job and not meta["sourceId"]:
             raise ValueError("请选择要编辑的音频")
-        if not any(c.isalnum() for c in meta["text"]):
+        if not source_job and not any(c.isalnum() for c in meta["text"]):
             raise ValueError("请填写音频原话")
         if not meta["style"].strip() and speed==100:
             raise ValueError("请调整语气或语速")
@@ -420,10 +425,31 @@ class Workspace:
 
     def prepare_edit(self,data):
         meta=edit_settings(data,True)
+        source_job = meta.get("sourceJobId")
+        if not source_job:
+            self.check_edit_audio(meta)
+            return meta
+
+        # A task may finish between the user opening the editor and submitting it.
+        parent = next((item for item in self.jobs if item.status["id"] == source_job), None)
+        if parent and parent.status["kind"] in GENERATORS and parent.status["state"] == "busy":
+            meta["text"] = parent.meta["text"]
+            return meta
+        result = parent.status if parent else next((j for j in self.recent if j["id"] == source_job), {})
+        if result.get("state") != "ok" or not result.get("takeId"):
+            raise ValueError("来源任务不可用，请重新选择要编辑的音频")
+        source = self.take(result["takeId"])
+        meta.pop("sourceJobId")
+        meta["sourceId"] = result["takeId"]
+        meta["text"] = checked_text(read_json(source.with_suffix(".json")).get("text"), 1500)
+        return meta
+
+    def check_edit_audio(self, meta):
         source=self.take(meta["sourceId"])
         saved=read_json(source.with_suffix(".json"))
         duration=wav_duration(source,True)
         # Only reuse frame boundaries that belong to this exact script and WAV.
+        meta.pop("segmentFrames", None)
         frames=saved.get("segmentFrames")
         if saved.get("text")==meta["text"] and isinstance(frames,list) and 1<len(frames)<=100:
             with wave.open(str(source),"rb") as audio:
@@ -432,7 +458,6 @@ class Workspace:
                     meta["segmentFrames"]=frames
         if duration>60000 and "segmentFrames" not in meta:
             raise ValueError("长音频需保留原分段台词，或先裁剪到 60 秒内")
-        return meta
 
     def prepare_job(self, kind, data, texts):
         if not isinstance(data, dict):
@@ -485,7 +510,7 @@ class Workspace:
     def queue_state(self):
         queue = self.pending_jobs()
         current = queue[0] if queue else {}
-        state = dict(queue=queue, recent=list(self.recent),
+        state = dict(queue=queue, recent=list(self.recent), supportsQueuedEdit=True,
                      job=current.get("id", ""), jobKind=current.get("kind", ""))
         if not queue and self.loaded.get("expires", 0) > time.time()*1000:
             state.update(self.loaded)
@@ -495,9 +520,8 @@ class Workspace:
         for item in self.jobs:
             job = item.status
             if job["id"] == job_id:
-                if job["state"] == "busy":
-                    return dict(job)
-                return dict(job, state="busy", info="正在释放模型…")
+                info = job["info"] if job["state"] == "busy" else "正在释放模型…"
+                return dict(job, state="busy", info=info, script=item.meta.get("text", ""))
         for job in (*self.completed_controls.values(), *self.recent):
             if job["id"] == job_id:
                 return dict(job)
@@ -508,6 +532,28 @@ class Workspace:
             self.recent.appendleft(job)
         else:
             self.completed_controls[job["kind"]] = job
+
+    def bind_edits(self, job):
+        # Bind the output before its parent can fall out of the 20-entry history.
+        for item in self.jobs:
+            if item.meta.get("sourceJobId") == job["id"]:
+                for record in (item.meta, item.status):
+                    record.pop("sourceJobId")
+                    record["sourceId"] = job["takeId"]
+
+    def skip_edits(self, job):
+        # A dependent can only refer to an earlier item. One pass also visits every descendant.
+        unavailable = {job["id"]}
+        reason = "来源任务已取消，已跳过编辑" if job["state"] == "cancelled" else "来源任务失败，已跳过编辑"
+        remaining = deque()
+        for item in self.jobs:
+            if item.meta.get("sourceJobId") in unavailable:
+                item.status.update(state="skipped", info=reason)
+                unavailable.add(item.status["id"])
+                self.remember(item.status)
+            else:
+                remaining.append(item)
+        self.jobs = remaining
 
     def launch(self, kind, data, texts=None):
         if self.jobs and (kind not in GENERATORS or self.jobs[0].status["kind"] == "asr"):
@@ -521,6 +567,10 @@ class Workspace:
             job = dict(id=new_id(), kind=kind, state="busy",
                        text=meta.get("text", "")[:60], name=meta.get("name", ""),
                        info="正在准备…" if idle and not batch else "等待中")
+            if kind == "edit":
+                job.update(speed=meta["speed"], style=meta["style"])
+                source = "sourceJobId" if meta.get("sourceJobId") else "sourceId"
+                job[source] = meta[source]
             batch.append(RenderRequest(job, meta, data.get("loadId", ""), data.get("autoLoad") is True))
         self.jobs.extend(batch)
         if idle:
@@ -541,6 +591,7 @@ class Workspace:
         job.update(state="cancelled" if job["kind"] in GENERATORS else "error",
                    info="已取消加载" if job["kind"] == "load" else "已取消任务")
         LOG.info("任务 %s 已取消", job_id)
+        self.skip_edits(job)
         if item is not self.jobs[0]:
             self.jobs.remove(item)
             self.remember(job)
@@ -564,6 +615,8 @@ class Workspace:
                         elif self.expiry:
                             self.expiry.cancel()
                             self.expiry = None
+                        if kind == "edit":
+                            self.check_edit_audio(item.meta)
                 if job["state"] == "busy":
                     LOG.info("任务 %s 开始 %s", job["id"], kind)
                     self.run_job(job, kind, item.meta, item.load_id, item.auto_load)
@@ -580,8 +633,12 @@ class Workspace:
                         LOG.exception("任务 %s 无法释放模型", job["id"])
                 self.process = None
                 self.interrupt.clear()
-                self.remember(job)
                 self.jobs.popleft()
+                if job["state"] == "ok" and job.get("takeId"):
+                    self.bind_edits(job)
+                elif job["state"] == "error":
+                    self.skip_edits(job)
+                self.remember(job)
                 if not self.jobs:
                     return
 

@@ -19,7 +19,7 @@
   ].map(([name,speed,style],id)=>({id,name,speed,style,hidden:false}));
   const defaultRhythms = builtInRhythms.filter(row=>[1,5].includes(row.id));
   const defaults = {text:"", dots:true, fireVoice:false, voice:0, refId:"", transcript:""};
-  const emptyEdit = ()=>({sourceId:"",text:"",style:"",speed:100,preset:-1});
+  const emptyEdit = ()=>({sourceId:"",sourceJobId:"",text:"",style:"",speed:100,preset:-1});
   let edit = emptyEdit();
   const examples = [
     ["清亮女声","年轻女声，音色明亮，语气亲切，语速轻快。"],
@@ -150,6 +150,7 @@
   let section = "compose", showDetails = false;
   let activeTasks = [], recentTasks = [];
   let supportsQueue = true;
+  let supportsQueuedEdit = false;
   let queueRevision = 0;
   const taskNames = {tts:"配音", design:"音色设计", clone:"声音克隆", edit:"声音编辑", load:"加载模型", asr:"转录"};
   const taskIcons = {tts:"voice", design:"design", clone:"clone", edit:"edit", load:"model", asr:"text"};
@@ -308,12 +309,15 @@
     run.removeAttribute("aria-label");
   }
   function recognizing() { return activeTasks[0]?.kind==="asr"; }
+  const canEditTask=item=>supportsQueuedEdit && ["tts","design","clone","edit"].includes(item.kind);
   function setQueue(data) {
     activeTasks=data.queue;
     if (data.recent) recentTasks=data.recent;
     job=activeTasks[0]?.id || "";
     loadingModel=activeTasks[0]?.kind==="load";
     setLoadedSession(job ? {} : data);
+    if (edit.sourceJobId && (data.recent || activeTasks.some(t=>t.id===edit.sourceJobId))) syncEditSource();
+    if (dialog.open && get("edit-job-list")) refreshEditJobs();
   }
   function updateQueueEntry() {
     const active=activeTasks[0];
@@ -345,6 +349,7 @@
     enqueue.disabled = working || unavailable;
     const recognitionAvailable = canTranscribe || !!models[asrIndex];
     get("edit-asr").disabled=working || !!job || !edit.sourceId || !recognitionAvailable;
+    get("choose-queued-edit").hidden=!supportsQueuedEdit;
     for (const field of get("edit-page").querySelectorAll(":scope > .form-section")) field.inert=exclusive;
     get("clone-asr").disabled=working || !!job || !studio.clone.refId || !recognitionAvailable;
     updateQueueEntry();
@@ -578,19 +583,119 @@
   }
   function clearEditSource() {
     edit.sourceId="";
+    edit.sourceJobId="";
     edit.text="";
   }
   const editSource=()=>takes.find(t=>t.id===edit.sourceId);
-  function paintEdit() {
+  function taskLabel(item) {
+    const kind=taskNames[item.kind];
+    if (item.kind==="edit" && item.speed) return [kind,item.style,item.speed+"%"].filter(Boolean).join(" · ");
+    return item.name && item.name!==kind ? kind+" · "+item.name : kind;
+  }
+  function pendingDescription(item) {
+    const count=activeTasks.filter(t=>t.sourceJobId===item.id).length;
+    return (item===activeTasks[0] ? "生成中" : "排队中")+" · "+
+      (count ? "已安排 "+count+" 个编辑版本" : "可提前设置语气和语速");
+  }
+  function syncEditSource() {
+    const pending=activeTasks.find(t=>t.id===edit.sourceJobId);
+    if (pending) {
+      get("edit-pending").textContent=pendingDescription(pending);
+      return;
+    }
+    const result=recentTasks.find(t=>t.id===edit.sourceJobId);
+    const source=result?.state==="ok" && takes.find(t=>t.id===result.takeId);
+    if (source) {
+      edit.sourceId=source.id;
+      edit.sourceJobId="";
+      edit.text=source.text || edit.text;
+    } else clearEditSource();
+    queueSave();
+    // A finished source must not replace the style or move the cursor while typing.
+    if (page==="edit") paintEditSource();
+  }
+  function paintEditSource() {
     const take=editSource();
-    get("edit-original").hidden=get("clear-edit").hidden=get("trim-edit").hidden=!take;
-    get("edit-name").textContent=take ? (takeSection(take)==="material" ? take.text : take.name) || "原音频" : "";
+    const pending=activeTasks.find(t=>t.id===edit.sourceJobId);
+    get("edit-original").hidden=get("clear-edit").hidden=!take && !pending;
+    get("trim-edit").hidden=!take;
+    get("edit-asr").hidden=!!pending;
+    get("edit-pending").hidden=!pending;
+    get("edit-pending").textContent=pending ? pendingDescription(pending) : "";
+    get("edit-name").textContent=pending ? taskLabel(pending)
+      : take ? (takeSection(take)==="material" ? take.text : take.name) || "原音频" : "";
     get("edit-player").replaceChildren(...(take ? [player(take)] : []));
     get("edit-text").value=edit.text;
-    get("edit-text").disabled=!take;
+    get("edit-text").disabled=!take && !pending;
+    get("edit-text").readOnly=!!pending;
     get("edit-text").placeholder=take ? "填写与音频一致的原话，中文可自动识别" : "请先选择或导入音频";
     get("edit-count").textContent=edit.text.length+" / 1500";
+  }
+  function paintEdit() {
+    paintEditSource();
     paintRhythms();
+  }
+  async function chooseQueuedEdit(item,control) {
+    if (control.disabled) return;
+    const list=control.closest("#edit-job-list, #task-queue");
+    control.disabled=true;
+    try {
+      // A queue row has only a short preview. Fetch the actual script for the chosen ID.
+      const result=await api("job",{id:item.id});
+      if (!dialog.open || !list.isConnected) return;
+      if (result.state==="ok" || !activeTasks.some(t=>t.id===item.id)) {
+        const state=await api("state");
+        if (!dialog.open || !list.isConnected) return;
+        const done=state.recent.find(t=>t.id===item.id);
+        if (done?.state!=="ok") throw new Error(done?.info || "原任务已结束，请重新选择");
+        await updateState(state);
+        return selectEditSource(takes.find(t=>t.id===done.takeId));
+      }
+      if (result.state!=="busy" || !result.script)
+        throw new Error(result.info || "原任务已结束，请重新选择");
+      edit.sourceId="";
+      edit.sourceJobId=item.id;
+      edit.text=result.script;
+      queueSave();
+      showPage("edit");
+      status("");
+      pollJob();
+    } finally { control.disabled=false; }
+  }
+  function refreshEditJobs() {
+    const positions=new Map(activeTasks.map((t,i)=>[t.id,i]));
+    for (const choice of get("edit-job-list").querySelectorAll("[data-job-id]")) {
+      const id=choice.dataset.jobId;
+      const i=positions.get(id);
+      const stage=choice.querySelector(".task-status");
+      if (i!=null) stage.textContent=i===0 ? "进行中" : "排队第 "+i+" 项";
+      else {
+        const done=recentTasks.find(t=>t.id===id);
+        stage.textContent=done?.state==="ok" ? "已完成" : "不可用";
+        choice.disabled=done?.state!=="ok";
+      }
+    }
+  }
+  function openEditJobs() {
+    const list=make("div");
+    list.id="edit-job-list";
+    for (const item of activeTasks) {
+      if (!canEditTask(item)) continue;
+      const choice=button("",()=>chooseQueuedEdit(item,choice));
+      choice.dataset.jobId=item.id;
+      choice.setAttribute("aria-pressed",String(item.id===edit.sourceJobId));
+      const title=make("span",undefined,"task-name");
+      title.append(tools.icon(taskIcons[item.kind]),taskLabel(item));
+      const stage=make("span","","task-status");
+      choice.append(title,stage,make("span",item.text,"task-text"));
+      list.append(choice);
+    }
+    if (!list.childElementCount) {
+      list.append(make("p","暂无可选任务。提交配音后，就能在这里提前设置声音编辑。"),
+        button("去配音",()=>showPage("compose"),"voice-primary"));
+    }
+    modal("从队列选",list);
+    refreshEditJobs();
   }
   function selectEditSource(take) {
     if (!take) throw new Error("原音频已删除，请重新选择");
@@ -598,6 +703,7 @@
       return trimForEdit(take);
     }
     if (edit.sourceId!==take.id) {
+      edit.sourceJobId="";
       edit.sourceId=take.id;
       edit.text=takeSection(take)==="material" ? "" : take.text || "";
     }
@@ -712,6 +818,7 @@
     const data = await updateState(state);
     // A running preview server can serve new assets before its Python code restarts.
     supportsQueue = !preview || Array.isArray(data.queue);
+    supportsQueuedEdit = data.supportsQueuedEdit===true;
     Object.assign(studio,freshStudio());
     speakers = data.speakers || ["女声 1", "女声 2", "男声 1", "男声 2"];
     voiceLibrary.lite = data.voiceLibrary?.lite ?? speakers.slice(0,defaultVoiceCount).map((name,id)=>({id,name,hidden:false}));
@@ -726,6 +833,7 @@
       edit.style=compose.style || (!compose.dots && builtInRhythms[edit.preset]?.style) || "";
     }
     if (edit.sourceId && !takes.some(t=>t.id===edit.sourceId)) clearEditSource();
+    if (edit.sourceJobId && !supportsQueuedEdit) clearEditSource();
     await loadRhythms(data.rhythmLibrary,!savedEdit && !("pause" in compose));
     restoreStudio("design",design);
     restoreStudio("clone",clone);
@@ -1889,9 +1997,8 @@
     const row=make("section",undefined,"task-row");
     row.dataset.jobId=item.id;
     row.dataset.state=state;
-    const label=taskNames[item.kind];
     const name=make("div",undefined,"task-name");
-    name.append(tools.icon(taskIcons[item.kind]),item.name && item.name!==label ? label+" · "+item.name : label);
+    name.append(tools.icon(taskIcons[item.kind]),taskLabel(item));
     row.append(name);
     if (item.text) row.append(make("p",item.text.trim(),"task-text"));
     const detail=make("p","","task-status");
@@ -1906,7 +2013,12 @@
           remove.disabled=false;
         }
       });
-      row.append(remove);
+      if (canEditTask(item)) {
+        const actions=make("div",undefined,"task-actions");
+        const follow=button("声音编辑",()=>chooseQueuedEdit(item,follow),"task-follow");
+        actions.append(follow,remove);
+        row.append(actions);
+      } else row.append(remove);
     } else if (state==="ok" && takes.some(t=>t.id===item.takeId)) {
       row.append(button("查看",()=>{
         showPage("works");
@@ -1943,12 +2055,19 @@
       const first=activeTasks[0];
       entry(first,"running",first.info || "正在准备…");
       if (activeTasks.length>1) heading("pending","等待中 · "+(activeTasks.length-1));
-      activeTasks.slice(1).forEach((item,i)=>entry(item,"waiting","第 "+(i+1)+" 个等待任务"));
+      const positions=new Map(activeTasks.map((t,i)=>[t.id,i]));
+      activeTasks.slice(1).forEach((item,i)=>{
+        const source=positions.get(item.sourceJobId);
+        entry(item,"waiting",item.sourceJobId
+          ? "等待原音频"+(source>0 ? " · 来源排第 "+source+" 项" : " · 生成中")
+          : "排队第 "+(i+1)+" 项");
+      });
     }
     if (recentTasks.length) {
       heading("recent","最近任务");
       for (const item of recentTasks) {
-        const detail=item.state==="ok" ? "已完成" : item.state==="cancelled" ? "已取消" : "失败 · "+item.info;
+        const detail=item.state==="ok" ? "已完成" : item.state==="cancelled" ? "已取消"
+          : item.state==="skipped" ? item.info || "已跳过" : "失败 · "+item.info;
         entry(item,item.state,detail);
       }
     }
@@ -2299,6 +2418,7 @@
   });
   attach("clone-asr",()=>startJob("asr",{id:studio.clone.refId},{fillTranscript:"clone"}));
   attach("choose-edit",()=>showPage("works",{pickFor:"edit"}));
+  attach("choose-queued-edit",openEditJobs);
   attach("import-edit",()=>pick("wav"));
   attach("trim-edit",()=>trimForEdit(editSource()));
   attach("clear-edit",()=>{
@@ -2365,11 +2485,15 @@
     const kind=page;
     if (kind==="edit") {
       const source=editSource();
-      if (!source) throw new Error("请从作品选择或导入音频");
+      if (!source && !edit.sourceJobId) throw new Error("请先选择原音频");
       if (!get("edit-percent").validity.valid) throw new Error("语速请输入 80 至 130 的整数");
       if (!/[\p{L}\p{N}]/u.test(edit.text)) throw new Error("请填写或识别音频原话");
-      if (source.duration>60000 && source.text!==edit.text) throw new Error("长音频请保留原分段台词，或先裁剪到 60 秒内");
+      if (source?.duration>60000 && source.text!==edit.text) throw new Error("长音频请保留原分段台词，或先裁剪到 60 秒内");
       if (!hasAdjustments(edit)) throw new Error("请调整语气或语速");
+      if (edit.sourceJobId) {
+        const {sourceJobId,style,speed,preset}=edit;
+        return startJob("edit",{sourceJobId,style,speed,preset});
+      }
       return startJob("edit",{...edit});
     }
     if (kind==="compose" && !loadId && !job) return startJob("load",{});
@@ -2383,7 +2507,7 @@
   attach("close-dialog",()=>dialog.close());
   dialog.addEventListener("close",()=>{ if (activePlayer?.range || auditionButton) stopAudio(); });
   for (const [id,name] of Object.entries({
-    "choose-edit":"works","import-edit":"upload","trim-edit":"scissors","edit-asr":"text",
+    "choose-edit":"works","choose-queued-edit":"lines","import-edit":"upload","trim-edit":"scissors","edit-asr":"text",
     "import-script":"file", "record-clone":"record", "choose-clone":"works", "saved-clone":"voice",
     audition:"play", "design-script":"script",
     "save-description":"save", "save-design-text":"save", "clone-asr":"text",

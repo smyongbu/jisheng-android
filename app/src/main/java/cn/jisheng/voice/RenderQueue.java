@@ -11,8 +11,11 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.StringJoiner;
 
 // Only the application process owns the queue. The renderer receives one immutable
@@ -26,7 +29,7 @@ final class RenderQueue {
     }
 
     static final class Request {
-        final String id, kind, meta, loadId, encoded;
+        final String id, kind, meta, loadId, encoded, script, sourceJobId;
         final boolean autoLoad;
         final JSONObject summary;
 
@@ -38,17 +41,31 @@ final class RenderQueue {
             autoLoad = saved.optBoolean("autoLoad");
             JSONObject data = saved.getJSONObject("meta");
             meta = data.toString();
-            String text = data.optString("text");
-            int length = text.offsetByCodePoints(0, Math.min(60, text.codePointCount(0, text.length())));
+            script = data.optString("text");
+            sourceJobId = "edit".equals(kind) ? data.optString("sourceJobId") : "";
+            int length = script.offsetByCodePoints(0, Math.min(60, script.codePointCount(0, script.length())));
             summary = new JSONObject().put("id", id).put("kind", kind)
-                    .put("text", text.substring(0, length)).put("name", data.optString("name"));
+                    .put("text", script.substring(0, length)).put("name", data.optString("name"));
+            if ("edit".equals(kind)) {
+                summary.put("speed", data.optInt("speed", 100)).put("style", data.optString("style"));
+                if (!sourceJobId.isEmpty()) summary.put("sourceJobId", sourceJobId);
+                else summary.put("sourceId", data.optString("sourceId"));
+            }
+        }
+
+        Request bind(String takeId) {
+            try {
+                JSONObject saved = new JSONObject(encoded);
+                saved.getJSONObject("meta").put("sourceId", takeId).remove("sourceJobId");
+                return new Request(saved);
+            } catch (JSONException e) { throw new IllegalStateException(e); }
         }
 
         boolean control() { return "load".equals(kind) || "asr".equals(kind); }
     }
 
     private final SharedPreferences preferences;
-    private final Deque<Request> pending = new ArrayDeque<>();
+    private final LinkedList<Request> pending = new LinkedList<>();
     private final Deque<JSONObject> recent = new ArrayDeque<>();
     private final Map<String,JSONObject> controls = new HashMap<>();
     private String progress = "正在准备…";
@@ -79,11 +96,24 @@ final class RenderQueue {
     boolean running() { return !running.isEmpty(); }
     boolean warm() { return expires > System.currentTimeMillis(); }
 
+    private String pendingScript(String sourceJobId) throws IOException {
+        for (Request source : pending) {
+            if (!source.id.equals(sourceJobId)) continue;
+            if (source.control() || source.script.isEmpty()) break;
+            return source.script;
+        }
+        throw new IOException("原任务不可用，请重新选择音频");
+    }
+
     Request add(String kind, JSONObject meta, JSONObject input, JSONArray texts) throws IOException, JSONException {
         if (!empty() && ("load".equals(kind) || "asr".equals(kind) || "asr".equals(head().kind)))
             throw new IOException("请等当前任务完成");
         if (texts != null && (!"tts".equals(kind) || texts.length() < 1 || texts.length() > 100))
             throw new IOException("每次批量配音可提交 1 至 100 条台词");
+        if ("edit".equals(kind) && !meta.optString("sourceJobId").isEmpty()) {
+            if (!meta.optString("sourceId").isEmpty()) throw new IOException("只能选择一个音频来源");
+            meta.put("text", pendingScript(meta.getString("sourceJobId")));
+        }
         // Validate the entire batch before publishing any request or starting the service.
         List<Request> batch = new ArrayList<>();
         int total = 0;
@@ -144,6 +174,27 @@ final class RenderQueue {
         }
     }
 
+    private void complete(Request item, String state, String info, String takeId) {
+        remember(item, state, info, takeId);
+        if (item.control() || pending.isEmpty()) return;
+        if ("ok".equals(state) && takeId != null && !takeId.isEmpty()) {
+            // Persist the real WAV id before dispatching again. No dependency on the
+            // 20-entry recent history remains, even for edits far back in the queue.
+            pending.replaceAll(next -> item.id.equals(next.sourceJobId) ? next.bind(takeId) : next);
+            return;
+        }
+        // A source must precede its edits, so one forward pass handles any depth.
+        Set<String> unavailable = new HashSet<>();
+        unavailable.add(item.id);
+        String reason = "cancelled".equals(state) ? "来源任务已取消，已跳过编辑" : "来源任务失败，已跳过编辑";
+        pending.removeIf(next -> {
+            if (!unavailable.contains(next.sourceJobId)) return false;
+            unavailable.add(next.id);
+            remember(next, "skipped", reason, null);
+            return true;
+        });
+    }
+
     void finish(String id, String state, String info, String takeId, String loadId) {
         if (!isHead(id)) return;
         Request done = pending.removeFirst();
@@ -154,7 +205,7 @@ final class RenderQueue {
             loaded = loadId;
             expires = System.currentTimeMillis() + QueueService.IDLE_MS;
         }
-        remember(done, state, info, takeId);
+        complete(done, state, info, takeId);
         save();
     }
 
@@ -167,7 +218,7 @@ final class RenderQueue {
                 if (running()) return true;
             }
             pending.remove(item);
-            remember(item, item.control() ? "error" : "cancelled",
+            complete(item, item.control() ? "error" : "cancelled",
                     "load".equals(item.kind) ? "已取消加载" : "已取消任务", null);
             save();
             return false;
@@ -181,7 +232,7 @@ final class RenderQueue {
     }
 
     JSONObject status(String id) throws JSONException {
-        for (Request item : pending) if (item.id.equals(id)) return busy(item);
+        for (Request item : pending) if (item.id.equals(id)) return busy(item).put("script", item.script);
         for (JSONObject result : controls.values()) if (id.equals(result.optString("id"))) return result;
         for (JSONObject result : recent) if (id.equals(result.optString("id"))) return result;
         return new JSONObject().put("state", "error").put("info", "任务已结束");
@@ -191,6 +242,7 @@ final class RenderQueue {
         JSONArray rows = new JSONArray();
         for (Request item : pending) rows.put(busy(item));
         JSONObject state = new JSONObject().put("queue", rows).put("recent", new JSONArray(recent))
+                .put("supportsQueuedEdit", true)
                 .put("job", empty() ? "" : head().id).put("jobKind", empty() ? "" : head().kind);
         if (empty() && warm())
             state.put("loadId", loaded).put("expires", expires);

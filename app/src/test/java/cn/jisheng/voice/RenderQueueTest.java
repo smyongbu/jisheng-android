@@ -14,6 +14,7 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -48,6 +49,163 @@ public class RenderQueueTest {
         if ("loaded".equals(state)) data.putString("loadId", id);
         request.replyTo.send(response);
         shadowOf(Looper.getMainLooper()).idle();
+    }
+
+    private static String edit(RenderQueue queue, String job, int speed) throws Exception {
+        JSONObject input = new JSONObject().put("sourceJobId", job).put("text", "不能用客户端传入的台词")
+                .put("style", "活泼").put("speed", speed).put("preset", 1);
+        JSONObject tuning = new JSONObject().put("seed", 42);
+        JSONObject settings = MainActivity.editSettings(input, true).put("tuning", tuning);
+        String id = queue.add("edit", settings, input, null).id;
+        tuning.put("seed", 88);
+        return id;
+    }
+
+    @Test public void multipleEditsBindBeforeHistoryRollsOverAndSurviveRestart() throws Exception {
+        RenderQueue queue = new RenderQueue(saved);
+        String script = "原始台词，一定保留完整内容。\n".repeat(10);
+        String source = queue.add("tts", new JSONObject().put("text", script), new JSONObject(), null).id;
+        queue.claim();
+        JSONArray batch = new JSONArray();
+        for (int i=0; i<22; i++) batch.put("独立任务"+i);
+        queue.add("tts", new JSONObject(), new JSONObject(), batch);
+        String first = edit(queue, source, 91);
+        String second = edit(queue, source, 112);
+        String chained = edit(queue, first, 108);
+        JSONObject snapshot = queue.snapshot();
+        assertTrue(snapshot.getBoolean("supportsQueuedEdit"));
+        JSONObject preview = snapshot.getJSONArray("queue").getJSONObject(23);
+        assertEquals(source, preview.getString("sourceJobId"));
+        assertFalse(preview.has("sourceId"));
+        assertEquals(91, preview.getInt("speed"));
+        assertEquals("活泼", preview.getString("style"));
+        assertEquals(script.substring(0,60), preview.getString("text"));
+        assertFalse(preview.has("script"));
+        assertEquals(script, queue.status(chained).getString("script"));
+        queue.finish(source, "ok", "完成", "wav-source", null);
+        for (int i=0; i<22; i++) {
+            assertEquals("独立任务"+i, queue.head().script);
+            queue.finish(queue.head().id, "ok", "完成", "other-"+i, null);
+        }
+        RenderQueue restored = new RenderQueue(saved);
+        assertFalse(restored.status(source).has("takeId"));
+        for (String id : List.of(first, second, chained)) {
+            assertTrue(restored.isHead(id));
+            JSONObject meta = new JSONObject(restored.head().meta);
+            String expected = id.equals(chained) ? "wav-"+first : "wav-source";
+            assertEquals(expected, restored.status(id).getString("sourceId"));
+            assertFalse(restored.status(id).has("sourceJobId"));
+            assertFalse(meta.has("sourceJobId"));
+            assertEquals(expected, meta.getString("sourceId"));
+            assertEquals(script, meta.getString("text"));
+            assertEquals(42, meta.getJSONObject("tuning").getInt("seed"));
+            assertEquals(1, meta.getInt("preset"));
+            restored.finish(id, "ok", "完成", "wav-"+id, null);
+        }
+        assertEquals(112, restored.status(second).getInt("speed"));
+        assertTrue(restored.empty());
+    }
+
+    @Test public void failureRemovalAndInterruptionSkipOnlyDependentEdits() throws Exception {
+        for (String outcome : List.of("error", "cancelled", "removed", "restart")) {
+            saved.edit().clear().commit();
+            RenderQueue queue = new RenderQueue(saved);
+            JSONObject text = new JSONObject().put("text", "原话");
+            String leading = "removed".equals(outcome) ?
+                    queue.add("tts", text, new JSONObject(), null).id : null;
+            String source = queue.add("design", text, new JSONObject(), null).id;
+            String child = edit(queue, source, 120);
+            String other = queue.add("clone", text, new JSONObject(), null).id;
+            String otherChild = edit(queue, other, 105);
+            String grandchild = edit(queue, child, 110);
+            String sibling = edit(queue, source, 103);
+            queue.claim();
+            if (leading != null) {
+                assertFalse(queue.cancel(source, true));
+                assertTrue(queue.isHead(leading));
+                queue.finish(leading, "ok", "完成", "unrelated", null);
+            } else if (!"restart".equals(outcome)) {
+                queue.finish(source, outcome, "未完成", null, null);
+            }
+            RenderQueue restored = new RenderQueue(saved);
+            for (String id : List.of(child, grandchild, sibling)) {
+                assertEquals("skipped", restored.status(id).getString("state"));
+                assertFalse(restored.status(id).getString("info").isEmpty());
+            }
+            assertTrue(restored.isHead(other));
+            restored.finish(other, "ok", "生成音频", "wav-other", null);
+            assertTrue(restored.isHead(otherChild));
+            assertEquals("wav-other", restored.status(otherChild).getString("sourceId"));
+        }
+    }
+
+    @Test public void directEditsAndRecentResultsAreValidatedAgainstLocalFiles() throws Exception {
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            RenderQueue queue = RenderQueue.get(activity);
+            String script = "这条台词超过摘要，仍然精确保留。".repeat(4);
+            String source = queue.add("clone", new JSONObject().put("text", script), new JSONObject(), null).id;
+            JSONObject input = new JSONObject().put("sourceJobId", source).put("speed", 97);
+            assertEquals(source, MainActivity.editSettings(input,false).getString("sourceJobId"));
+            assertEquals(source, activity.editRequest(input).getString("sourceJobId"));
+            File wav = File.createTempFile("take", ".wav", activity.getCacheDir());
+            Wave.write(wav, new float[24000], 24000);
+            JSONObject take = new JSONObject().put("kind","clone").put("text",script);
+            Library.commit(activity, wav, take);
+            String audio = take.getString("id");
+            queue.finish(source, "ok", "完成", audio, null);
+            input.put("text","伪造台词");
+            JSONObject resolved = activity.editRequest(input);
+            assertEquals(audio, resolved.getString("sourceId"));
+            assertEquals(script, resolved.getString("text"));
+            assertFalse(resolved.has("sourceJobId"));
+            input.put("sourceId", audio);
+            assertThrows(IOException.class, () -> activity.editRequest(input));
+            input.remove("sourceJobId");
+            assertEquals("伪造台词", activity.editRequest(input).getString("text"));
+            input.remove("sourceId");
+            input.put("sourceJobId", source);
+            assertTrue(Library.file(activity,audio,".wav").delete());
+            assertThrows(IOException.class, () -> activity.editRequest(input));
+            input.put("sourceJobId", "unknown");
+            assertThrows(IOException.class, () -> activity.editRequest(input));
+        }
+    }
+
+    @Test public void unknownAndControlSourcesAreRejectedWithoutMutatingQueue() throws Exception {
+        RenderQueue queue = new RenderQueue(saved);
+        String load = queue.add("load", new JSONObject(), new JSONObject(), null).id;
+        assertThrows(IOException.class, () -> edit(queue, load, 120));
+        assertThrows(IOException.class, () -> edit(queue, "unknown", 120));
+        assertEquals(1, queue.snapshot().getJSONArray("queue").length());
+    }
+
+    @Test public void rendererOnlyReceivesEditsWhoseSourcesWerePublished() throws Exception {
+        bindRenderer();
+        RenderQueue queue = RenderQueue.get(app);
+        JSONObject text = new JSONObject().put("text", "要处理的声音");
+        String source = queue.add("design", text, new JSONObject(), null).id;
+        var controller = Robolectric.buildService(QueueService.class).create();
+        try {
+            controller.get().onStartCommand(new Intent(), 0, 1);
+            shadowOf(Looper.getMainLooper()).idle();
+            String first = edit(queue, source, 120);
+            String child = edit(queue, first, 98);
+            String second = edit(queue, source, 105);
+            assertEquals(1, commands.size());
+            respond(0, "ok", "完成");
+            assertEquals(first, commands.get(1).getData().getString("id"));
+            JSONObject meta = new JSONObject(commands.get(1).getData().getString("meta"));
+            assertEquals("audio-"+source, meta.getString("sourceId"));
+            assertFalse(meta.has("sourceJobId"));
+            assertEquals("要处理的声音", meta.getString("text"));
+            respond(1, "error", "编辑失败");
+            assertEquals("skipped", queue.status(child).getString("state"));
+            assertEquals(second, commands.get(2).getData().getString("id"));
+            respond(2, "ok", "完成");
+            assertTrue(queue.empty());
+            assertEquals(3, commands.size());
+        } finally { controller.destroy(); }
     }
 
     @Test public void foregroundServiceAdvancesWithoutWebViewOrPolling() throws Exception {

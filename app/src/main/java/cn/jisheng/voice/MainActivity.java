@@ -490,17 +490,44 @@ public final class MainActivity extends Activity {
     }
     static JSONObject editSettings(JSONObject data,boolean render) throws Exception {
         String source=limit(data.optString("sourceId"),100);
-        String text=limit(data.optString("text"),1500);
+        String job=limit(data.optString("sourceJobId"),100);
+        if (!job.isEmpty() && !source.isEmpty()) throw new IOException("只能选择一个音频来源");
+        if (!job.isEmpty() && !job.matches("[A-Za-z0-9_-]+")) throw new IOException("原任务编号无效");
+        String text=render && !job.isEmpty() ? "" : limit(data.optString("text"),1500);
         String style=limit(data.optString("style"),80);
         int speed=data.has("speed") ? rhythmNumber(data.opt("speed"),80,130) : 100;
         int preset=data.has("preset") ? rhythmNumber(data.opt("preset"),-1,Integer.MAX_VALUE) : -1;
         if (render) {
-            if (source.isEmpty()) throw new IOException("请选择要编辑的音频");
-            if (!text.codePoints().anyMatch(Character::isLetterOrDigit)) throw new IOException("请填写音频原话");
+            if (source.isEmpty() && job.isEmpty()) throw new IOException("请选择要编辑的音频");
+            if (job.isEmpty() && !text.codePoints().anyMatch(Character::isLetterOrDigit))
+                throw new IOException("请填写音频原话");
             if (style.trim().isEmpty() && speed==100) throw new IOException("请调整语气或语速");
         }
-        return new JSONObject().put("kind","edit").put("name","声音编辑").put("sourceId",source)
+        JSONObject settings=new JSONObject().put("kind","edit").put("name","声音编辑")
                 .put("text",text).put("style",style).put("speed",speed).put("preset",preset);
+        return job.isEmpty() ? settings.put("sourceId",source) : settings.put("sourceJobId",job);
+    }
+
+    JSONObject editRequest(JSONObject input) throws Exception {
+        JSONObject meta=editSettings(input,true);
+        if (!meta.has("sourceJobId")) {
+            take(meta.getString("sourceId"));
+            return meta;
+        }
+        // A task selected in the WebView may already have finished before submission.
+        // Pending tasks are checked and snapshotted by RenderQueue.add on this same thread.
+        JSONObject source=queue.status(meta.getString("sourceJobId"));
+        if ("busy".equals(source.optString("state"))) return meta;
+        if (!"ok".equals(source.optString("state")) || source.optString("takeId").isEmpty())
+            throw new IOException("原任务不可用，请重新选择音频");
+        String id=source.getString("takeId");
+        take(id);
+        JSONObject original=Library.read(Library.file(this,id,".json"));
+        String text=limit(original.optString("text"),1500);
+        if (!id.equals(original.optString("id")) || !text.codePoints().anyMatch(Character::isLetterOrDigit))
+            throw new IOException("原作品信息不完整，请重新选择音频");
+        meta.remove("sourceJobId");
+        return meta.put("sourceId",id).put("text",text);
     }
     static JSONObject studioSettings(String kind, JSONObject data, boolean render) throws Exception {
         boolean design="design".equals(kind);
@@ -557,8 +584,7 @@ public final class MainActivity extends Activity {
             if (!Models.installed(this,Models.ASR)) throw new IOException("请先导入中文识别模型");
             meta = new JSONObject().put("id",id);
         } else if ("edit".equals(kind)) {
-            meta=editSettings(input,true);
-            take(meta.getString("sourceId"));
+            meta=editRequest(input);
             if (!Models.installed(this,1)) throw new IOException("请先导入 DotTTS Edit");
         } else if ("design".equals(kind) || "clone".equals(kind)) {
             meta=studioSettings(kind,input,true);

@@ -119,11 +119,17 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .edit-source{margin-top:9px;border-radius:16px;background:var(--card);border:1px solid var(--border);overflow:hidden}
 #phoneApp #edit-original{padding:13px 14px;border-bottom:1px solid var(--rule)}
 #phoneApp #edit-name{overflow-wrap:anywhere;line-height:1.5}
+#phoneApp #edit-pending{margin-top:5px;font-size:.9rem;line-height:1.5;color:var(--green)}
+#phoneApp #edit-text[readonly]{border-color:var(--rule);color:var(--muted)}
 #phoneApp .edit-sources{display:flex;padding:6px}
 #phoneApp .edit-sources button{flex:1;gap:8px;min-height:48px;background:transparent;border:0;font-size:.95rem}
 #phoneApp .edit-sources button+button{border-left:1px solid var(--border);border-radius:0}
 #phoneApp .edit-sources button:active{background:var(--field)}
 #phoneApp .edit-sources svg{width:21px;height:21px;color:var(--green)}
+#phoneApp .edit-sources:has(#choose-queued-edit:not([hidden])) button{padding-inline:3px;gap:5px;min-width:0}
+@container (max-width:350px){
+  #phoneApp .edit-sources:has(#choose-queued-edit:not([hidden])) button{flex-direction:column;gap:4px}
+}
 #phoneApp #import-edit svg{color:var(--blue)}
 #phoneApp #edit-prompt{min-height:46px;line-height:1.45}
 #phoneApp #edit-page textarea{font-size:1rem;scroll-margin-block:10px}
@@ -349,11 +355,25 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .task-row[data-state="running"] :is(.task-status,svg),
 #phoneApp .task-row[data-state="ok"] .task-status{color:var(--green)}
 #phoneApp .task-row[data-state="error"] .task-status{color:var(--danger)}
+#phoneApp .task-row[data-state="skipped"] .task-status{color:var(--sunset)}
 #phoneApp .task-row button{
   grid-area:1/2/4;align-self:center;min-width:48px;min-height:44px;padding-inline:7px;
   background:transparent;font-size:.92rem;color:var(--blue);border-color:#ffffff24;
 }
-#phoneApp .task-row[data-state="running"] button{color:var(--danger)}
+#phoneApp .task-row>.task-actions{grid-area:1/2/4;display:flex;flex-direction:column;gap:6px}
+#phoneApp .task-actions button{align-self:stretch}
+#phoneApp .task-row[data-state="running"] button:not(.task-follow){color:var(--danger)}
+#phoneApp .task-row button.task-follow{color:var(--green);background:#78e8c311;border-color:#78e8c331}
+#phoneApp #edit-job-list{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;overflow:auto;overscroll-behavior:contain}
+#phoneApp #edit-job-list button[data-job-id]{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;
+  gap:8px;padding:13px;text-align:start;border-radius:15px;
+}
+#phoneApp #edit-job-list .task-status{font-size:.86rem;color:var(--green)}
+#phoneApp #edit-job-list .task-text{
+  grid-column:1/-1;font-size:.95rem;line-height:1.5;overflow-wrap:anywhere;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;
+}
 #phoneApp #task-queue .queue-empty{padding:28px 0;text-align:center;font-size:1rem}
 #phoneApp #dialog-body>#task-queue{flex-shrink:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 #phoneApp .batch-voice{display:flex;align-items:center;gap:7px;color:var(--green);overflow-wrap:anywhere}

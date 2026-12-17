@@ -232,7 +232,128 @@ def check(page, demo):
     assert not errors, errors
 
 
-def run_size(browser, size):
+def check_queued_edit(page, demo):
+    """Submit edits before any audio exists. Never substitute the latest take for a source."""
+    errors = []
+    page.set_default_timeout(8000)
+    page.on("pageerror", errors.append)
+    root = page.locator("#phoneApp")
+    queue = root.locator("#task-queue")
+    dialog = root.locator("#voice-dialog")
+    run = root.locator("#generate")
+    text = root.locator("#edit-text")
+
+    def row(job_id):
+        return queue.locator(f'[data-job-id="{job_id}"]')
+
+    def check_layout():
+        inspection = root.evaluate(INSPECT)
+        assert not inspection["problems"], inspection
+
+    def add_edit(source, script, speed):
+        expect(dialog).to_be_hidden()
+        expect(text).to_have_value(script)
+        expect(text).to_have_js_property("readOnly", True)
+        expect(root.locator("#edit-pending")).to_be_visible()
+        expect(root.locator("#edit-asr")).to_be_hidden()
+        expect(root.locator("#trim-edit")).to_be_hidden()
+        root.locator("#edit-percent").fill(str(speed))
+        expect(run).to_have_text("加入队列")
+        with page.expect_response("**/demo/api/start") as response:
+            run.tap()
+        request = response.value.request.post_data_json
+        assert request["kind"] == "edit"
+        data = request["data"]
+        assert data["sourceJobId"] == source and not data.get("sourceId"), data
+        assert data["speed"] == speed
+        assert response.value.ok, response.value.json()
+        return response.value.json()["result"]["id"]
+
+    page.goto("/demo/")
+    page.add_style_tag(content=SHELL)
+    expect(root.locator("#voice-options button").first).to_be_visible()
+    before = len(demo.state()["takes"])
+    # Keep the running job blocked while several edits are submitted. The two
+    # successful sources share the same truncated preview and differ only at the end.
+    prefix = "开场白，今天我们聊聊声音。" * 6
+    lines = ["取消这条配音。", "失败后继续。", prefix+"原音。", prefix+"另一条。"]
+    root.locator("#open-queue").tap()
+    dialog.locator("#open-batch").tap()
+    dialog.locator("#batch-text").fill("\n".join(lines))
+    with page.expect_response("**/demo/api/start") as response:
+        dialog.locator("#batch-submit").tap()
+    jobs = response.value.json()["result"]["queue"]
+    active, failed, source, other = (item["id"] for item in jobs)
+    assert demo.started_tts.wait(5)
+    expect(row(active)).to_have_attribute("data-state", "running")
+    expect(row(source)).to_have_attribute("data-state", "waiting")
+    expect(row(source).get_by_role("button", name="声音编辑", exact=True)).to_be_visible()
+    check_layout()
+    row(active).get_by_role("button", name="声音编辑", exact=True).tap()
+    check_layout()
+    cancelled_edit = add_edit(active, lines[0], 86)
+    root.locator("#open-queue").tap()
+    expect(row(cancelled_edit)).to_contain_text("等待原音频")
+    row(failed).get_by_role("button", name="声音编辑", exact=True).tap()
+    failed_edit = add_edit(failed, lines[1], 89)
+
+    root.locator("#choose-queued-edit").tap()
+    candidates = dialog.locator("#edit-job-list")
+    expect(candidates.locator(f'button[data-job-id="{source}"]')).to_be_visible()
+    check_layout()
+    candidates.locator(f'button[data-job-id="{source}"]').tap()
+    root.locator("#edit-prompt").fill("轻松讲述")
+    edit = add_edit(source, lines[2], 93)
+    root.locator("#edit-percent").fill("119")
+    root.locator("#edit-prompt").fill("温柔舒缓")
+    root.locator('[data-page="compose"]').tap()
+    root.locator("#script").fill("不相关的最后一个任务。")
+    with page.expect_response("**/demo/api/start") as response:
+        run.tap()
+    last = response.value.json()["result"]["id"]
+    root.locator('[data-page="edit"]').tap()
+    expect(text).to_have_js_property("readOnly", True)
+    root.locator("#open-queue").tap()
+    for job in (cancelled_edit, failed_edit, edit):
+        expect(row(job)).to_have_attribute("data-state", "waiting")
+        expect(row(job)).to_contain_text("等待原音频")
+    check_layout()
+    row(active).get_by_role("button", name="取消", exact=True).tap()
+    expect(row(last)).to_have_attribute("data-state", "ok", timeout=12000)
+    expect(row(active)).to_have_attribute("data-state", "cancelled")
+    expect(row(failed)).to_have_attribute("data-state", "error")
+    for job in (cancelled_edit, failed_edit):
+        expect(row(job)).to_have_attribute("data-state", "skipped")
+    expect(row(edit)).to_have_attribute("data-state", "ok")
+    assert demo.started == [active, failed, source, other, edit, last], demo.started
+    takes = demo.state()["takes"]
+    assert len(takes) == before + 4
+    target, decoy, result, tail = reversed(takes[:4])
+    assert target["text"] == lines[2] and decoy["text"] == lines[3]
+    assert result["kind"] == "edit" and result["sourceId"] == target["id"], result
+    assert result["text"] == lines[2] and result["speed"] == 93 and result["style"] == "轻松讲述"
+    assert tail["text"] == "不相关的最后一个任务。"
+    # The original is now playable. Keep edits made after the first submission.
+    dialog.locator("#close-dialog").tap()
+    expect(root.locator("#edit-pending")).to_be_hidden()
+    expect(root.locator("#edit-player button").first).to_be_visible()
+    expect(text).to_have_value(lines[2])
+    expect(text).to_have_js_property("readOnly", False)
+    expect(root.locator("#edit-percent")).to_have_value("119")
+    expect(root.locator("#edit-prompt")).to_have_value("温柔舒缓")
+    with page.expect_response("**/demo/api/start") as response:
+        run.tap()
+    assert response.value.ok, response.value.json()
+    data = response.value.request.post_data_json["data"]
+    assert data["sourceId"] == target["id"] and not data.get("sourceJobId")
+    root.locator("#open-queue").tap()
+    expect(row(response.value.json()["result"]["id"])).to_have_attribute("data-state", "ok")
+    row(edit).get_by_role("button", name="查看", exact=True).tap()
+    expect(root.locator(f'#takes [data-take-id="{result["id"]}"]')).to_be_in_viewport()
+    assert not errors, errors
+
+
+def run_size(browser, size, scenario):
     width, height = map(int, size.split("x"))
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Preview) as server:
         server.demo = QueueDemo(Path(tmp))
@@ -243,14 +364,17 @@ def run_size(browser, size):
                                 viewport={"width": width, "height": height},
                                 is_mobile=True, has_touch=True, reduced_motion="reduce")
         try:
-            check(page, server.demo)
+            scenario(page, server.demo)
         finally:
             page.close()
+            # A failed assertion may leave pending work that would outlive the temp folder.
+            with server.demo.lock:
+                for item in reversed(list(server.demo.jobs)):
+                    if item.status["state"] == "busy":
+                        server.demo.cancel(item.status["id"])
             server.demo.finish_load.set()
-            server.demo.interrupt.set()
             server.shutdown()
             thread.join()
-    print(f"{size} · 加载期间提交、四页排队、重开页面、移除、取消、失败接续、批量配音与作品快照通过。")
 
 
 if __name__ == "__main__":
@@ -259,6 +383,9 @@ if __name__ == "__main__":
                                      args=["--mute-audio"])
         try:
             for size in SIZES:
-                run_size(browser, size)
+                run_size(browser, size, check)
+                print(f"{size} · 加载期间提交、四页排队、重开页面、移除、取消、失败接续、批量配音与作品快照通过。")
+                run_size(browser, size, check_queued_edit)
+                print(f"{size} · 从队列与编辑页预约编辑、原音频绑定、异常跳过与后续接续通过。")
         finally:
             browser.close()

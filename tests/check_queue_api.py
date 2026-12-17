@@ -6,6 +6,7 @@ import tempfile
 import threading
 import time
 import unittest
+import wave
 from concurrent.futures import ThreadPoolExecutor
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -144,6 +145,123 @@ class QueueTests(unittest.TestCase):
                 self.start("tts", text="不应提交")
         self.assertEqual(self.finished()["recent"], completed)
         self.assertEqual(self.post("job", id=asr)["state"], "transcribed")
+
+    def test_queued_edits_inherit_the_complete_script_and_inputs(self):
+        workspace = self.workspace(DemoWorkspace)
+        workspace.PROCESS_SECONDS = .001
+        initial = self.post("state")
+        self.assertTrue(initial["supportsQueuedEdit"])
+        source = initial["takes"][0]["id"]
+        script = "先读第一段。" + "这句话应该保留到编辑完成。" * 7
+        tuning = {"editThreads": 2}
+        with workspace.lock:
+            first = self.start("tts", text=script)
+            self.post("draft", edit={"sourceJobId":first, "speed":107})
+            self.assertEqual(self.post("state")["draft"]["edit"]["sourceJobId"], first)
+            with self.assertRaisesRegex(ValueError, "选择一个"):
+                self.start("edit", sourceJobId=first, sourceId=source, speed=107)
+            with self.assertRaisesRegex(ValueError, "不可用"):
+                self.start("edit", sourceJobId="unknown", speed=107)
+            design = self.start("design", text="设计原话", description="自然")
+            clone = self.start("clone", text="克隆原话", refId=source, transcript="参考")
+            speed = self.start("edit", sourceJobId=first, speed=107, tuning=tuning, text="伪造台词")
+            tuning["editThreads"] = 7
+            tone = self.start("edit", sourceJobId=first, style="轻松")
+            chained = self.start("edit", sourceJobId=speed, style="自然")
+            design_edit = self.start("edit", sourceJobId=design, speed=103)
+            clone_edit = self.start("edit", sourceJobId=clone, speed=102)
+            state = self.post("queue")
+            self.assertTrue(state["supportsQueuedEdit"])
+            rows = {row["id"]:row for row in state["queue"]}
+            self.assertNotIn("script", rows[speed])
+            self.assertEqual(rows[speed]["text"], script[:60])
+            self.assertEqual(rows[speed]["sourceJobId"], first)
+            self.assertEqual(rows[speed]["speed"], 107)
+            self.assertEqual(rows[tone]["style"], "轻松")
+            self.assertEqual(self.post("job", id=chained)["script"], script)
+        results = list(reversed(self.finished()["recent"]))
+        self.assertEqual([item["id"] for item in results], list(rows))
+        self.assertTrue(all(item["state"] == "ok" for item in results))
+        ids = {item["id"]:item["takeId"] for item in results}
+        files = {take["id"]:take for take in self.post("state")["takes"]}
+        for job, parent in [(speed, first), (tone, first), (chained, speed),
+                            (design_edit, design), (clone_edit, clone)]:
+            take = files[ids[job]]
+            self.assertEqual(take["sourceId"], ids[parent])
+            self.assertEqual(take["text"], files[ids[parent]]["text"])
+            self.assertNotIn("sourceJobId", take)
+        self.assertEqual(files[ids[speed]]["tuning"]["editThreads"], 2)
+        self.assertEqual(files[ids[chained]]["segmentFrames"], files[ids[first]]["segmentFrames"])
+        # The editor was opened before the source finished, but submitted afterwards.
+        late = self.start("edit", sourceJobId=first, speed=104, text="客户端占位")
+        self.finished()
+        result = self.post("job", id=late)
+        self.assertEqual(result["sourceId"], ids[first])
+        self.assertEqual(result["text"], script[:60])
+
+    def test_dependent_survives_source_eviction(self):
+        workspace = self.workspace(DemoWorkspace)
+        workspace.PROCESS_SECONDS = .001
+        with workspace.lock:
+            first = self.start("design", description="清亮", text="等待编辑的来源")
+            self.post("start", kind="tts", data={}, texts=["过渡任务"]*21)
+            last = self.start("edit", sourceJobId=first, speed=90)
+        recent = self.finished()["recent"]
+        self.assertNotIn(first, [item["id"] for item in recent])
+        self.assertEqual(recent[0]["id"], last)
+        self.assertEqual(recent[0]["state"], "ok")
+        takes = {t["id"]:t for t in self.post("state")["takes"]}
+        original = takes[takes[recent[0]["takeId"]]["sourceId"]]
+        self.assertEqual(original["text"], "等待编辑的来源")
+
+    def test_removing_or_cancelling_sources_skips_only_descendants(self):
+        workspace = self.workspace(DemoWorkspace)
+        workspace.PROCESS_SECONDS = .001
+        with workspace.lock:
+            first = self.start("tts", text="取消我")
+            waiting = self.start("tts", text="移除我")
+            direct = self.start("edit", sourceJobId=first, speed=106)
+            next_job = self.start("tts", text="继续执行")
+            removed = self.start("edit", sourceJobId=waiting, speed=91)
+            branch = self.start("edit", sourceJobId=first, style="自然")
+            chained = self.start("edit", sourceJobId=direct, speed=97)
+            self.post("cancel", id=waiting, waiting=True)
+            self.post("cancel", id=first)
+            self.assertEqual([j["id"] for j in self.post("queue")["queue"]], [first, next_job])
+        self.finished()
+        for job in (direct, removed, branch, chained):
+            result = self.post("job", id=job)
+            self.assertEqual(result["state"], "skipped")
+            self.assertIn("取消", result["info"])
+        self.assertEqual(self.post("job", id=next_job)["state"], "ok")
+
+    @patch("dev_preview.dots_ready", return_value=True)
+    @patch("dev_preview.fire_ready", return_value=True)
+    def test_source_error_and_duration_checked_at_execution(self, *_):
+        workspace = self.workspace(Workspace)
+        def render(job, kind, work, command):
+            if job["text"] == "失败":
+                raise ValueError("模拟合成失败")
+            seconds = 61 if job["text"] == "超长" else 2
+            with wave.open(str(work/"take.wav"), "wb") as output:
+                output.setparams((1, 2, 16000, 0, "NONE", ""))
+                output.writeframes(bytes(seconds * 32000))
+        with self.assertLogs(LOG, "ERROR"), patch.object(workspace, "run_command", side_effect=render) as run:
+            with workspace.lock:
+                failure = self.start("design", text="失败", description="自然")
+                skipped = self.start("edit", sourceJobId=failure, speed=110)
+                long_job = self.start("design", text="超长", description="轻柔")
+                edit = self.start("edit", sourceJobId=long_job, speed=88)
+                chained = self.start("edit", sourceJobId=edit, style="欢快")
+                last = self.start("design", text="继续", description="明亮")
+            self.finished()
+        self.assertEqual(run.call_count, 3)
+        self.assertEqual(self.post("job", id=failure)["state"], "error")
+        self.assertEqual(self.post("job", id=skipped)["state"], "skipped")
+        self.assertEqual(self.post("job", id=long_job)["state"], "ok")
+        self.assertIn("60 秒", self.post("job", id=edit)["info"])
+        self.assertEqual(self.post("job", id=chained)["state"], "skipped")
+        self.assertEqual(self.post("job", id=last)["state"], "ok")
 
     @patch("dev_preview.dots_ready", return_value=True)
     @patch("dev_preview.fire_ready", return_value=True)
