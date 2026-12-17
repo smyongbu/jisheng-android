@@ -24,15 +24,15 @@ class QueueDemo(DemoWorkspace):
     def run_job(self, job, kind, meta, load_id, auto_load):
         # Keep the first two stages under test control, regardless of browser speed.
         self.started.append(job["id"])
-        if kind == "load":
+        if kind == "tts" and meta["text"] == "冷启动配音。":
             if not self.finish_load.wait(30):
                 raise TimeoutError("测试未完成模拟加载")
-        elif meta["text"] == "取消这条配音。":
+        elif kind == "tts" and meta["text"] == "取消这条配音。":
             self.started_tts.set()
             if not self.interrupt.wait(90):
-                raise TimeoutError("测试未取消首条配音")
+                raise TimeoutError("测试未取消运行中的配音")
             return
-        elif meta["text"] == "失败后继续。":
+        elif meta.get("text") == "失败后继续。":
             job.update(state="error", info="模拟生成失败")
             return
         super().run_job(job, kind, meta, load_id, auto_load)
@@ -75,6 +75,7 @@ def check(page, demo):
     script = root.locator("#script")
     dialog = root.locator("#voice-dialog")
     queue = dialog.locator("#task-queue")
+    inline = root.locator("#inline-queue")
 
     def open_demo():
         # The preview replaces the legacy demo URL with '/' after each navigation.
@@ -82,12 +83,16 @@ def check(page, demo):
         page.add_style_tag(content=SHELL)
         expect(root.locator("#voice-options button").first).to_be_visible()
 
-    def submit(kind, control=run):
+    def submit(kind):
+        expect(run).to_have_text("提交任务")
         with page.expect_response("**/demo/api/start") as response:
-            control.tap()
+            run.tap()
         result = response.value.json()
         assert response.value.ok, result
-        assert response.value.request.post_data_json["kind"] == kind
+        request = response.value.request.post_data_json
+        assert request["kind"] == kind
+        if kind == "tts":
+            assert request["data"]["autoLoad"] is True
         return result["result"]["id"]
 
     def row(job_id):
@@ -99,28 +104,37 @@ def check(page, demo):
 
     open_demo()
     before = len(demo.state()["takes"])
-    expect(run).to_have_text("加载模型")
+    expect(run).to_have_text("提交任务")
+    expect(root.locator("#queue-submit")).to_have_count(0)
+    expect(inline.locator("[data-job-id]")).to_have_count(0)
     root.locator("#open-queue").tap()
     expect(queue).to_contain_text("暂无任务")
     check_layout()
     dialog.locator("#close-dialog").tap()
+    script.fill("冷启动配音。")
+    cold = submit("tts")
+    expect(inline.locator(f'[data-job-id="{cold}"]')).to_contain_text("冷启动配音。")
+    expect(script).to_have_value("冷启动配音。")
     script.fill("取消这条配音。")
-    load = submit("load")
-    active = submit("tts", root.locator("#queue-submit"))
+    active = submit("tts")
+    expect(inline.locator("[data-job-id]")).to_have_count(2)
     # With the page gone there is no JavaScript poller to start the next task.
     page.goto("about:blank")
     demo.finish_load.set()
     assert demo.started_tts.wait(5), "离开页面后未自动接续"
     open_demo()
-    expect(run).to_have_text("加入队列")
+    expect(run).to_have_text("提交任务")
+    assert demo.started == [cold, active]
+    assert demo.state()["takes"][0]["text"] == "冷启动配音。"
     script.fill(" ")
-    run.tap()
-    expect(root.locator("#activity")).to_contain_text("请先输入台词")
-    expect(root.locator("#queue-count")).to_have_text("1")
+    if run.is_enabled():
+        run.tap()
+    expect(inline.locator("[data-job-id]")).to_have_count(1)
     script.fill("第一段旁白。")
     root.get_by_role("button", name="女声 1", exact=True).tap()
     first = submit("tts")
     root.locator('[data-page="design"]').tap()
+    expect(inline.locator("[data-job-id]")).to_have_count(2)
     root.locator("#description").fill("活泼的年轻男声。")
     root.locator("#design-text").fill("第二段是设计试听。")
     design = submit("design")
@@ -128,10 +142,12 @@ def check(page, demo):
     root.locator("#design-text").fill("失败后继续。")
     failed = submit("design")
     root.locator('[data-page="clone"]').tap()
+    expect(inline.locator("[data-job-id]")).to_have_count(4)
     expect(root.locator("#clone-asr")).to_be_disabled()
     root.locator("#clone-text").fill("接着生成克隆。")
     clone = submit("clone")
     root.locator('[data-page="edit"]').tap()
+    expect(inline.locator("[data-job-id]")).to_have_count(5)
     root.locator("#choose-edit").tap()
     root.get_by_role("button", name="选择此音频", exact=True).first.tap()
     root.locator("#edit-percent").fill("93")
@@ -147,12 +163,16 @@ def check(page, demo):
 
     # Reopen the WebView with work already pending. It must restore the queue in order.
     open_demo()
-    expect(run).to_have_text("加入队列")
+    expect(run).to_have_text("提交任务")
+    order = [first, design, failed, clone, edit, last]
+    rows = inline.locator("[data-job-id]")
+    expect(rows).to_have_count(len(order)+2)
+    assert rows.evaluate_all("rows => rows.map(r=>r.dataset.jobId)") == [active, *order, removed]
+    assert demo.started == [cold, active]
     root.locator("#open-queue").tap()
     expect(dialog).to_have_accessible_name("任务队列")
     expect(row(active)).to_have_attribute("data-state", "running")
     waiting = queue.locator('[data-state="waiting"]')
-    order = [first, design, failed, clone, edit, last]
     expect(waiting).to_have_count(len(order)+1)
     assert waiting.evaluate_all("rows => rows.map(r=>r.dataset.jobId)") == order + [removed]
     check_layout()
@@ -162,7 +182,7 @@ def check(page, demo):
     expect(row(active)).to_have_attribute("data-state", "running")
     row(active).get_by_role("button", name="取消", exact=True).tap()
     expect(row(last)).to_have_attribute("data-state", "ok", timeout=12000)
-    assert demo.started == [load, active, *order], demo.started
+    assert demo.started == [cold, active, *order], demo.started
     for key in (active, removed):
         expect(row(key)).to_have_attribute("data-state", "cancelled")
     expect(row(failed)).to_have_attribute("data-state", "error")
@@ -172,7 +192,7 @@ def check(page, demo):
     row(design).get_by_role("button", name="查看", exact=True).tap()
     expect(dialog).to_be_hidden()
     cards = root.locator("#takes [data-take-id]")
-    expect(cards).to_have_count(before+5)
+    expect(cards).to_have_count(before+6)
     expect(cards.filter(has_text="第二段是设计试听。")).to_be_in_viewport()
     latest = list(reversed(demo.state()["takes"][:5]))
     assert [take["kind"] for take in latest] == ["tts", "design", "clone", "edit", "tts"]
@@ -184,14 +204,15 @@ def check(page, demo):
     for take in latest:
         expect(root.locator(f'#takes [data-take-id="{take["id"]}"]')).to_contain_text(take["text"])
     root.locator("#section-back").tap()
-    expect(run).to_have_text("生成整段配音")
+    expect(run).to_have_text("提交任务")
+    expect(inline.locator("[data-job-id]")).to_have_count(0)
     expect(root.locator("#queue-count")).to_be_hidden()
     expect(script).to_have_value("移除这一条" + "长" * 1495)
 
     # Simulate a cold start, then send the whole batch in one operation.
     demo.release_model()
     open_demo()
-    expect(run).to_have_text("加载模型")
+    expect(run).to_have_text("提交任务")
     original = script.input_value()
     root.locator("#open-queue").tap()
     dialog.locator("#open-batch").tap()
@@ -222,13 +243,91 @@ def check(page, demo):
     dialog.locator("#close-dialog").tap()
     expect(script).to_have_value(original)
     state = demo.state()
-    assert len(state["takes"]) == before + 8
+    assert len(state["takes"]) == before + 9
     assert state["draft"]["text"] == original
     generated = list(reversed(state["takes"][:3]))
     assert [take["text"] for take in generated] == lines
     assert all(take["voice"] == 2 for take in generated)
     for line in lines:
         expect(root.locator("#compose-takes .take-title").filter(has_text=line)).to_have_count(1)
+    assert not errors, errors
+
+
+def check_inline_queue(page, demo):
+    """Use the task cards below the form without opening the full queue."""
+    errors = []
+    page.set_default_timeout(8000)
+    page.on("pageerror", errors.append)
+    root = page.locator("#phoneApp")
+    run = root.locator("#generate")
+    script = root.locator("#script")
+    inline = root.locator("#inline-queue")
+    text = root.locator("#edit-text")
+    dialog = root.locator("#voice-dialog")
+
+    def row(job_id):
+        return inline.locator(f'[data-job-id="{job_id}"]')
+
+    def submit(line=None):
+        if line is not None:
+            script.fill(line)
+        expect(run).to_have_text("提交任务")
+        with page.expect_response("**/demo/api/start") as response:
+            run.tap()
+        assert response.value.ok, response.value.json()
+        job = response.value.json()["result"]["id"]
+        expect(row(job)).to_be_visible()
+        expect(dialog).to_be_hidden()
+        if line is not None:
+            expect(script).to_have_value(line)
+        return job
+
+    page.goto("/demo/")
+    page.add_style_tag(content=SHELL)
+    expect(root.locator("#voice-options button").first).to_be_visible()
+    before = len(demo.state()["takes"])
+    active = submit("取消这条配音。")
+    assert demo.started_tts.wait(5)
+    button = run.bounding_box()
+    assert inline.bounding_box()["y"] >= button["y"] + button["height"] - 1
+    line = "写好一段新台词，选中等待中的任务，直接编辑它。"
+    source = submit(line)
+    removed = submit("待移除的台词。")
+    expect(row(active)).to_have_attribute("data-state", "running")
+    expect(row(source)).to_have_attribute("data-state", "waiting")
+    inspection = root.evaluate(INSPECT)
+    assert not inspection["problems"], inspection
+    row(removed).get_by_role("button", name="移除", exact=True).tap()
+    expect(row(removed)).to_have_count(0)
+    row(active).get_by_role("button", name="声音编辑", exact=True).tap()
+    expect(text).to_have_value("取消这条配音。")
+    expect(text).to_have_js_property("readOnly", True)
+    selected = inline.locator(".task-selected")
+    expect(selected).to_have_attribute("data-job-id", active)
+    expect(dialog).to_be_hidden()
+    row(source).locator("button.task-select").tap()
+    expect(text).to_have_value(line)
+    expect(text).to_have_js_property("readOnly", True)
+    expect(selected).to_have_attribute("data-job-id", source)
+    root.locator("#edit-percent").fill("96")
+    edit = submit()
+    expect(row(edit)).to_contain_text("等待原音频")
+    assert demo.started == [active]
+    row(active).get_by_role("button", name="取消", exact=True).tap()
+    expect(inline.locator("[data-job-id]")).to_have_count(0, timeout=12000)
+    expect(dialog).to_be_hidden()
+    expect(text).to_have_value(line)
+    expect(text).to_have_js_property("readOnly", False)
+    expect(root.locator("#edit-player button").first).to_be_visible()
+    assert demo.started == [active, source, edit]
+    takes = demo.state()["takes"]
+    assert len(takes) == before + 2
+    edited, original = takes[:2]
+    assert original["kind"] == "tts" and original["text"] == line
+    assert edited["kind"] == "edit" and edited["sourceId"] == original["id"] and edited["speed"] == 96
+    root.locator('[data-page="compose"]').tap()
+    expect(script).to_have_value("待移除的台词。")
+    expect(root.locator("#compose-takes .take-title").filter(has_text=line)).to_have_count(1)
     assert not errors, errors
 
 
@@ -258,7 +357,7 @@ def check_queued_edit(page, demo):
         expect(root.locator("#edit-asr")).to_be_hidden()
         expect(root.locator("#trim-edit")).to_be_hidden()
         root.locator("#edit-percent").fill(str(speed))
-        expect(run).to_have_text("加入队列")
+        expect(run).to_have_text("提交任务")
         with page.expect_response("**/demo/api/start") as response:
             run.tap()
         request = response.value.request.post_data_json
@@ -353,6 +452,52 @@ def check_queued_edit(page, demo):
     assert not errors, errors
 
 
+def check_legacy_preview(page, demo):
+    """An already running preview can serve the new WebView with a single-job API."""
+    dispatch = demo.dispatch
+    calls = []
+
+    def single_job(action, payload):
+        if action == "start":
+            assert not demo.jobs
+            calls.append(payload["kind"])
+            if payload["kind"] == "tts":
+                assert payload["data"]["loadId"]
+            if payload["kind"] == "edit":
+                assert payload["data"]["sourceId"] and not payload["data"].get("sourceJobId")
+        result = dispatch(action, payload)
+        if action == "state":
+            for key in ("queue", "recent", "supportsQueuedEdit"):
+                result.pop(key, None)
+        if action == "start":
+            return {"id": result["id"]}
+        return result
+
+    demo.dispatch = single_job
+    root = page.locator("#phoneApp")
+    inline = root.locator("#inline-queue")
+    page.goto("/demo/")
+    expect(root.locator("#generate")).to_have_text("提交任务")
+    root.locator("#script").fill("冷启动配音。")
+    root.locator("#generate").tap()
+    inline.locator(".task-select").tap()
+    root.locator("#edit-percent").fill("109")
+    root.locator("#generate").tap()
+    expect(inline.locator("[data-job-id]")).to_have_count(2)
+    expect(inline).to_contain_text("等待原音频")
+    page.wait_for_function("""() => {
+        const head = JSON.parse(sessionStorage.getItem("jisheng:legacy-queue:/demo")).pending[0];
+        return head.phase === "tts" && head.remote;
+    }""", timeout=8000)
+    page.goto("/demo/")
+    expect(inline.locator("[data-job-id]")).to_have_count(2)
+    demo.finish_load.set()
+    expect(inline).to_be_hidden(timeout=12000)
+    assert calls == ["load", "tts", "edit"]
+    edited, original = demo.state()["takes"][:2]
+    assert edited["sourceId"] == original["id"] and edited["speed"] == 109
+
+
 def run_size(browser, size, scenario):
     width, height = map(int, size.split("x"))
     with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Preview) as server:
@@ -384,8 +529,12 @@ if __name__ == "__main__":
         try:
             for size in SIZES:
                 run_size(browser, size, check)
-                print(f"{size} · 加载期间提交、四页排队、重开页面、移除、取消、失败接续、批量配音与作品快照通过。")
+                print(f"{size} · 首次自动加载、四页排队、重开页面、移除、取消、失败接续、批量配音与作品快照通过。")
+                run_size(browser, size, check_inline_queue)
+                print(f"{size} · 直接选中任务卡、移除、取消与预约编辑通过。")
                 run_size(browser, size, check_queued_edit)
                 print(f"{size} · 从队列与编辑页预约编辑、原音频绑定、异常跳过与后续接续通过。")
+            run_size(browser, SIZES[-1], check_legacy_preview)
+            print("旧预览自动加载、刷新恢复和编辑接续通过。")
         finally:
             browser.close()

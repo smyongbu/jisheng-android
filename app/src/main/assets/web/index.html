@@ -208,13 +208,10 @@
     </div>
     <div class="voice-dock">
       <button id="generate" type="button" class="voice-primary" disabled>正在检查模型…</button>
-      <button id="queue-submit" type="button" class="voice-primary" hidden>加入队列</button>
       <button id="open-queue" type="button" aria-haspopup="dialog" aria-controls="voice-dialog">
         任务队列<span id="queue-count" hidden></span>
       </button>
-      <div id="queue-progress" hidden>
-        <span id="queue-stage"></span><span id="queue-waiting"></span>
-      </div>
+      <section id="inline-queue" aria-label="进行中和等待中的任务" hidden></section>
     </div>
     <nav class="voice-nav" aria-label="主导航">
       <button type="button" data-page="compose" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-14v10m4-7v4"/></svg>配音</button>

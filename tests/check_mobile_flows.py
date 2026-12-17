@@ -156,7 +156,7 @@ def check_android_ui(page):
     tap(dialog, "重新选择文件")
     expect(dialog.locator("progress")).to_have_attribute("value", "37")
     page.evaluate("finishImport(true)")
-    expect(run).to_have_text("加载模型")
+    expect(run).to_have_text("提交任务")
     root.locator('[data-page="clone"]').click()
     expect(root.get_by_role("button", name="对比试听", exact=True)).to_have_count(0)
     tap(root.locator("#clone-takes"), "详细信息")

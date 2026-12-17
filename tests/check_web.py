@@ -35,7 +35,7 @@ def model_preview_check(page,root):
     missing=toggle.get_by_role("button",name="无模型")
     run=root.locator("#generate")
     installed.click()
-    expect(run).to_have_text("加载模型")
+    expect(run).to_have_text("提交任务")
     script=root.locator("#script").input_value()
     root.locator("#open-models").click()
     missing.click()
@@ -61,32 +61,43 @@ def model_preview_check(page,root):
     expect(run).to_have_text("导入模型")
     run.click()
     check_import_guide(root)
-    for key,label in [("design","生成音色试听"),("clone","生成克隆配音"),("edit","生成新音频")]:
+    for key in ("design","clone","edit"):
         page.locator(f'[data-preview-action="{key}"]').click()
         expect(run).to_contain_text("导入")
         run.click()
         check_import_guide(root)
         installed.click()
-        expect(run).to_have_text(label)
+        expect(run).to_have_text("提交任务")
         missing.click()
     page.locator('[data-preview-action="compose"]').click()
     installed.click()
-    expect(run).to_have_text("加载模型")
+    expect(run).to_have_text("提交任务")
     print("模型预览状态切换、导入说明、页面保留通过")
 
 
-def load_meanflow(page,root):
+def submit_tts(page,root,timeout=1250000):
     run=root.locator("#generate")
     before=root.locator("#script").input_value()
-    count=root.locator("#compose-takes [data-take-id]").count()
-    expect(run).to_have_text("加载模型")
-    with page.expect_request(lambda r:r.url.endswith("/api/start")) as request:
+    expect(run).to_have_text("提交任务")
+    with page.expect_response("**/api/start") as pending:
         run.click()
-    assert request.value.post_data_json["kind"]=="load"
-    expect(run.locator(".load-percent")).to_have_text(re.compile(r"^(预估 \d{1,2}|100)%$"))
-    expect(run).to_have_text("生成整段配音",timeout=320000)
+    response=pending.value
+    assert response.ok, response.text()
+    request=response.request.post_data_json
+    assert request["kind"]=="tts" and request["data"]["autoLoad"] is True
+    assert request["data"]["text"]==before
+    job_id=response.json()["result"]["id"]
+    row=root.locator(f'#inline-queue [data-job-id="{job_id}"]')
+    expect(row).to_be_visible()
+    expect(row.get_by_role("button",name="声音编辑",exact=True)).to_be_visible()
     expect(root.locator("#script")).to_have_value(before)
-    expect(root.locator("#compose-takes [data-take-id]")).to_have_count(count)
+    # The submit button stays available during loading and synthesis. Wait for this job's take.
+    expect(row).to_have_count(0,timeout=timeout)
+    status=page.request.post(response.url.removesuffix("start")+"job",data={"id":job_id},
+                             headers={"Origin":page.evaluate("location.origin")}).json()["result"]
+    assert status["state"]=="ok", status
+    expect(root.locator("#compose-takes [data-take-id]").first).to_have_attribute("data-take-id",status["takeId"])
+    return request["data"]
 
 
 def navigation_check(page,root):
@@ -295,7 +306,7 @@ def independent_edit_check(page, root, url):
     page.locator('[data-model-state="missing"]').click()
     expect(run).to_have_text("导入 DotTTS Edit")
     import_model("dots-tts-edit-q8_0.gguf",subdirectory=True)
-    expect(run).to_have_text("生成新音频")
+    expect(run).to_have_text("提交任务")
     root.locator("#choose-edit").click()
     root.locator('[data-scope="design"]').click()
     source=root.locator("#takes [data-take-id]").first
@@ -329,13 +340,14 @@ def independent_edit_check(page, root, url):
     expect(root.locator("#edit-speed")).to_have_value("108")
     with page.expect_request("**/demo/api/start"):
         run.click()
-    expect(run).to_have_text("加入队列")
+    expect(run).to_have_text("提交任务")
+    expect(root.locator('#inline-queue [data-state="running"]')).to_be_visible()
     root.locator("#open-queue").click()
     running = dialog.locator('#task-queue [data-state="running"]')
     running.get_by_role("button",name="取消",exact=True).click()
     expect(running).to_have_count(0)
     dialog.locator("#close-dialog").click()
-    expect(run).to_have_text("生成新音频")
+    expect(run).to_have_text("提交任务")
     expect(results).to_have_count(1)
     run.click()
     expect(results).to_have_count(2,timeout=10000)
@@ -343,13 +355,9 @@ def independent_edit_check(page, root, url):
     expect(run).to_have_text("导入模型")
     page.locator('[data-model-state="missing"]').click()
     import_model("dots-tts-mf-q8_0.gguf")
-    expect(run).to_have_text("加载模型")
     root.locator("#script").fill("第一段。\n第二段。")
-    load_meanflow(page,root)
-    with page.expect_request("**/demo/api/start") as pending:
-        run.click()
-    request=pending.value.post_data_json
-    assert request["kind"]=="tts" and not {"speed","style","edit"} & request["data"].keys()
+    settings=submit_tts(page,root,timeout=10000)
+    assert not {"speed","style","edit"} & settings.keys()
     expect(cards).to_have_count(count+1,timeout=10000)
     cards.first.get_by_role("button",name="更多",exact=True).click()
     cards.first.get_by_role("button",name="编辑",exact=True).click()
@@ -416,11 +424,9 @@ def voice_library_check(page,root):
     expect(options.first).to_have_text("女声 1")
     tap("关闭")
     root.locator("#script").fill("今天我们一起试试这款手机。")
-    load_meanflow(page,root)
-    with page.expect_request(lambda request: request.url.endswith("/api/start")) as pending:
-        root.locator("#generate").click()
-    assert pending.value.post_data_json["data"]["voice"]==11
-    expect(root.locator("#compose-takes [data-take-id]").first).to_contain_text("新品讲解",timeout=930000)
+    settings=submit_tts(page,root)
+    assert settings["voice"]==11
+    expect(root.locator("#compose-takes [data-take-id]").first).to_contain_text("新品讲解")
     expect(root.locator("#compose-page")).to_be_visible()
     root.locator("#engine-link").click()
     tap("删除","新品讲解")
@@ -672,16 +678,11 @@ def check(page, url):
     if "--ui-only" in sys.argv:
         assert not errors, errors
         return
-    load_meanflow(page,root)
-    with page.expect_request(lambda request: request.url.endswith("/api/start")) as pending:
-        root.locator("#generate").click()
-    settings = pending.value.post_data_json["data"]
+    settings=submit_tts(page,root)
     assert not {"style","speed","pause","edit"} & settings.keys()
     assert settings["dots"] and not settings["fireVoice"]
     inline=root.locator("#compose-takes")
     card=inline.locator("[data-take-id]").first
-    expect(card.or_(root.locator("#activity.visual-error:visible")).first).to_be_visible(timeout=900000)
-    assert card.is_visible(),root.locator("#activity").inner_text()
     expect(card).to_contain_text("女声 2")
     expect(card.get_by_role("button",name="调整风格",exact=True)).to_have_count(0)
     expect(card.get_by_role("button",name="播放",exact=True)).to_be_visible()
