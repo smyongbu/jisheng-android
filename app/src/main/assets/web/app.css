@@ -318,12 +318,7 @@ body.app-window{margin:0;background:#101218}
 #phoneApp input[type=range]{width:100%;margin:0;accent-color:var(--blue);min-height:30px}
 #phoneApp .voice-dock{display:grid;grid-template-columns:minmax(0,1fr);padding:0 15px 8px}
 #phoneApp .voice-dock:has(#generate[hidden]){display:none}
-#phoneApp #inline-queue,#phoneApp .incomplete-tasks>div{
-  display:grid;grid-template-columns:minmax(0,1fr);gap:10px;
-}
-#phoneApp .incomplete-tasks summary{
-  padding:11px 0;font-size:.88rem;color:var(--muted);cursor:pointer;
-}
+#phoneApp #inline-queue{display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
 #phoneApp .task-empty{text-align:center;margin:10px 0 18px}
 #phoneApp #inline-queue .task-row{padding:10px 12px;gap:10px}
 #phoneApp #inline-queue .task-select{
@@ -353,8 +348,6 @@ body.app-window{margin:0;background:#101218}
 }
 #phoneApp .task-row .task-status{color:var(--muted);font-size:.83rem}
 #phoneApp .task-row[data-state="running"] :is(.task-status,svg){color:var(--green)}
-#phoneApp .task-row[data-state="error"] .task-status{color:var(--danger)}
-#phoneApp .task-row[data-state="skipped"] .task-status{color:var(--sunset)}
 #phoneApp .task-row button{
   grid-area:1/2/4;align-self:center;min-width:48px;min-height:44px;padding-inline:7px;
   background:transparent;font-size:.92rem;color:var(--blue);border-color:#ffffff24;
@@ -614,10 +607,6 @@ body.app-window{margin:0;background:#101218}
 
 #phoneApp .voice-page .voice-dock{margin-top:18px;padding:0}
 #phoneApp .inline-takes{display:grid;gap:12px;margin-top:23px;border-top:1px solid #ffffff12;padding-top:14px}
-#phoneApp .inline-takes .voice-card{margin-top:0}
-#phoneApp .compose-takes-actions{display:flex;gap:6px}
-#phoneApp .compose-takes-actions button{white-space:nowrap;font-size:.88rem;font-weight:400;min-height:40px;color:var(--blue);background:transparent;border-color:transparent}
-/* The same player and actions appear in the library and under all four editors. */
 #phoneApp .voice-card[data-take-id]{padding:14px 14px 6px;border-color:var(--rule)}
 #phoneApp .voice-card .take-title{line-height:1.55;font-size:1rem;margin-top:8px}
 #phoneApp .take-line{display:flex;align-items:center;gap:6px;font-size:.83rem;color:var(--blue)}
@@ -636,7 +625,6 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .take-toggle[aria-expanded=true]::after{transform:translateY(2px) rotate(225deg)}
 #phoneApp .voice-card:has(.take-action-panel[hidden]){padding-bottom:14px}
 #phoneApp .take-action-panel{scroll-margin-bottom:12px}
-#phoneApp .take-action-panel[hidden]+.take-details{margin-top:12px}
 #phoneApp [data-kind=voice] .take-line{color:var(--sunset)}
 #phoneApp [data-kind=design] .take-line{color:#c9baf9}
 #phoneApp [data-kind=clone] .take-line{color:var(--green)}
@@ -761,7 +749,6 @@ body.app-window{margin:0;background:#101218}
   #phoneApp #clone-label{font-size:.8rem}
   #phoneApp .clone-config strong{font-size:.81rem}
   #phoneApp .voice-options button{padding-inline:5px;font-size:.88rem}
-  #phoneApp .compose-takes-actions button{padding-inline:3px}
   #phoneApp .voice-card{padding:11px}
   #phoneApp .model-card .voice-title h2{font-size:.95rem}
   #phoneApp .model-card .voice-title{gap:6px}

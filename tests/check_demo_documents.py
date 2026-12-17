@@ -18,9 +18,9 @@ def check(page):
     dialog = phone.locator("#voice-dialog")
     native = []
     errors = []
-    page.on("filechooser", native.append)
-    page.on("pageerror", errors.append)
-    expect(phone.locator("#compose-takes [data-take-id]").first).to_be_visible()
+    page.on("filechooser", lambda picker: native.append(picker))
+    page.on("pageerror", lambda error: errors.append(error))
+    expect(phone.locator("#compose-takes .task-empty")).to_be_visible()
     before = phone.locator("#script").input_value()
     phone.locator("#import-script").click()
     expect(picker.get_by_role("button", name="参考录音.wav")).to_be_disabled()
@@ -55,7 +55,9 @@ def check(page):
 
     # The saved document remains readable after refreshing even if the source take is deleted.
     phone.locator('[data-page="compose"]').click()
-    card = phone.locator("#compose-takes [data-take-id]").first
+    phone.locator("#open-works").click()
+    phone.locator('[data-scope="compose"]').click()
+    card = phone.locator("#takes [data-take-id]").first
     source = card.get_attribute("data-take-id")
     tap(card, "更多")
     tap(card, "导出")
@@ -70,9 +72,10 @@ def check(page):
     tap(alert, "替换")
     expect(phone.locator("#activity")).to_contain_text("另存测试.wav")
     with page.expect_response("**/demo/api/delete"):
-        tap(card, "删除")
+        tap(card, "作品操作")
+        tap(dialog, "删除作品")
         tap(dialog, "确认")
-    expect(phone.locator(f'#compose-takes [data-take-id="{source}"]')).to_have_count(0)
+    expect(phone.locator(f'#takes [data-take-id="{source}"]')).to_have_count(0)
     page.goto("/demo/")
     phone.locator("#open-works").click()
     phone.locator("#import-wave").click()

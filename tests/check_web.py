@@ -75,6 +75,12 @@ def model_preview_check(page,root):
     print("模型预览状态切换、导入说明、页面保留通过")
 
 
+def open_works(root, scope):
+    root.locator("#open-works").click()
+    root.locator(f'[data-scope="{scope}"]').click()
+    return root.locator("#takes [data-take-id]")
+
+
 def submit_tts(page,root,timeout=1250000):
     run=root.locator("#generate")
     before=root.locator("#script").input_value()
@@ -96,7 +102,9 @@ def submit_tts(page,root,timeout=1250000):
     status=page.request.post(response.url.removesuffix("start")+"job",data={"id":job_id},
                              headers={"Origin":page.evaluate("location.origin")}).json()["result"]
     assert status["state"]=="ok", status
-    expect(root.locator("#compose-takes [data-take-id]").first).to_have_attribute("data-take-id",status["takeId"])
+    expect(root.locator("#compose-takes [data-take-id]")).to_have_count(0)
+    expect(open_works(root,"compose").first).to_have_attribute("data-take-id",status["takeId"])
+    root.locator("#section-back").click()
     return request["data"]
 
 
@@ -286,9 +294,10 @@ def rhythm_settings_check(page,root,url):
 
 def independent_edit_check(page, root, url):
     page.goto(url+"demo/")
-    cards = root.locator("#compose-takes [data-take-id]")
+    cards = open_works(root,"compose")
     expect(cards.first).to_be_visible()
     count = cards.count()
+    root.locator("#section-back").click()
     run = root.locator("#generate")
     picker = root.get_by_role("dialog",name="文件",exact=True)
     dialog = root.locator("#voice-dialog")
@@ -321,13 +330,16 @@ def independent_edit_check(page, root, url):
     assert request["kind"]=="edit" and request["data"]["sourceId"]==source_id
     assert request["data"]["speed"]==115 and request["data"]["style"]=="轻快自然"
     assert "loadId" not in request["data"]
-    results=root.locator("#edit-takes [data-take-id]")
+    expect(root.locator("#works-badge")).to_have_text("1",timeout=10000)
+    results=open_works(root,"edit")
     expect(results).to_have_count(1,timeout=10000)
     assert results.first.get_attribute("data-take-id")!=source_id
     expect(results.first).to_contain_text("轻快自然 · 语速 115%")
-    root.locator("#edit-takes").get_by_role("button",name="详细信息").click()
-    expect(root.locator('[data-scope="edit"]')).to_have_attribute("aria-pressed","true")
-    expect(root.locator("#takes")).to_contain_text("DotTTS Edit")
+    results.first.get_by_role("button",name="更多").click()
+    results.first.get_by_role("button",name="作品操作").click()
+    dialog.locator(".take-details summary").click()
+    expect(dialog).to_contain_text("DotTTS Edit")
+    dialog.locator("#close-dialog").click()
     root.locator("#section-back").click()
     root.locator("#import-edit").click()
     picker.get_by_role("button",name="男声样音.wav",exact=True).click()
@@ -346,9 +358,11 @@ def independent_edit_check(page, root, url):
     running.get_by_role("button",name="取消",exact=True).click()
     expect(running).to_have_count(0)
     expect(run).to_have_text("提交任务")
-    expect(results).to_have_count(1)
+    expect(root.locator("#works-badge")).to_be_hidden()
     run.click()
-    expect(results).to_have_count(2,timeout=10000)
+    expect(root.locator("#works-badge")).to_have_text("1",timeout=10000)
+    expect(open_works(root,"edit")).to_have_count(2)
+    root.locator("#section-back").click()
     root.locator('[data-page="compose"]').click()
     expect(run).to_have_text("导入模型")
     page.locator('[data-model-state="missing"]').click()
@@ -356,7 +370,7 @@ def independent_edit_check(page, root, url):
     root.locator("#script").fill("第一段。\n第二段。")
     settings=submit_tts(page,root,timeout=10000)
     assert not {"speed","style","edit"} & settings.keys()
-    expect(cards).to_have_count(count+1,timeout=10000)
+    expect(open_works(root,"compose")).to_have_count(count+1,timeout=10000)
     cards.first.get_by_role("button",name="更多",exact=True).click()
     cards.first.get_by_role("button",name="编辑",exact=True).click()
     expect(root.locator("#edit-text")).to_have_value("第一段。\n第二段。")
@@ -424,7 +438,8 @@ def voice_library_check(page,root):
     root.locator("#script").fill("今天我们一起试试这款手机。")
     settings=submit_tts(page,root)
     assert settings["voice"]==11
-    expect(root.locator("#compose-takes [data-take-id]").first).to_contain_text("新品讲解")
+    expect(open_works(root,"compose").first).to_contain_text("新品讲解")
+    root.locator("#section-back").click()
     expect(root.locator("#compose-page")).to_be_visible()
     root.locator("#engine-link").click()
     tap("删除","新品讲解")
@@ -546,13 +561,10 @@ def studio_check(page,url):
         root.locator(f'[data-page="{name}"]').click()
         expect(root.locator(f"#{name}-page")).to_be_visible()
     def play_and_check(key,kind):
-        inline = root.locator(f"#{key}-takes")
-        card = inline.locator("[data-take-id]").first
-        # Match the engine's 900 s timeout on a cold model load. Fail early on a service error.
-        expect(card.or_(root.locator("#activity.visual-error:visible")).first).to_be_visible(timeout=930000)
-        assert card.is_visible(),root.locator("#activity").inner_text()
-        expect(root.locator(f"#{key}-page")).to_be_visible()
-        expect(root.locator("#works-page")).to_be_hidden()
+        expect(root.locator("#inline-queue")).to_be_visible()
+        expect(root.locator("#inline-queue")).to_be_hidden(timeout=930000)
+        expect(root.locator(f"#{key}-takes [data-take-id]")).to_have_count(0)
+        card=open_works(root,key).first
         expect(card).to_contain_text(kind)
         card.get_by_role("button",name="播放",exact=True).click()
         card.get_by_role("button",name="暂停",exact=True).click()
@@ -588,6 +600,7 @@ def studio_check(page,url):
     assert pending.value.post_data_json["data"]["cloneModel"]=="instruct"
     card,copy=play_and_check("clone","声音克隆")
     assert copy!=wav
+    root.locator("#section-back").click()
     go("clone")
     root.locator("#clear-clone").click()
     root.locator("#import-clone").click()
@@ -606,7 +619,7 @@ def studio_check(page,url):
     expect(cards).to_have_count(4)
     cards.filter(has_text="音色设计").get_by_role("button",name="用作参考音色").click()
     expect(root.locator("#clone-transcript")).to_have_value(original)
-    root.locator("#clone-takes").get_by_role("button",name="详细信息").click()
+    open_works(root,"clone")
     expect(root.locator('[data-scope="clone"]')).to_have_attribute("aria-pressed","true")
     expect(cards).to_have_count(1)
     root.locator("#show-all").click()
@@ -679,8 +692,8 @@ def check(page, url):
     settings=submit_tts(page,root)
     assert not {"style","speed","pause","edit"} & settings.keys()
     assert settings["dots"] and not settings["fireVoice"]
-    inline=root.locator("#compose-takes")
-    card=inline.locator("[data-take-id]").first
+    cards=open_works(root,"compose")
+    card=cards.first
     expect(card).to_contain_text("女声 2")
     expect(card.get_by_role("button",name="调整风格",exact=True)).to_have_count(0)
     expect(card.get_by_role("button",name="播放",exact=True)).to_be_visible()
@@ -694,14 +707,10 @@ def check(page, url):
     expect(card.get_by_role("button",name="暂停",exact=True)).to_be_visible()
     card.get_by_role("button",name="暂停",exact=True).click()
     card.get_by_role("button",name="更多",exact=True).click()
-    card.get_by_role("button",name="删除",exact=True).click()
+    card.get_by_role("button",name="作品操作",exact=True).click()
+    root.get_by_role("button",name="删除作品",exact=True).click()
     root.locator("#voice-dialog").get_by_role("button",name="取消",exact=True).click()
     expect(card).to_have_attribute("data-take-id",take)
-    inline.get_by_role("button",name="详细信息").click()
-    cards=root.locator("#takes [data-take-id]")
-    card=cards.first
-    expect(card).to_have_attribute("data-take-id",take)
-    card.get_by_role("button",name="更多",exact=True).click()
     card.get_by_role("button",name="作品操作",exact=True).click()
     expect(root.locator("dialog[open]")).to_be_visible()
     root.get_by_role("button",name="音频分析",exact=True).click()

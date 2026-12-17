@@ -109,8 +109,8 @@ def check(page, demo):
     for key in ("design", "clone", "edit", "compose"):
         root.locator(f'[data-page="{key}"]').tap()
         expect(root.locator(f"#{key}-takes .voice-title h2")).to_have_text("任务列表")
-        if key == "edit":
-            expect(queue.locator(".task-empty")).to_be_visible()
+        expect(queue.locator(".task-empty")).to_be_visible()
+        expect(queue.locator("[data-take-id], button, details")).to_have_count(0)
     assert abs(run.bounding_box()["width"] - queue.bounding_box()["width"]) < 1
     check_layout()
     script.fill("冷启动配音。")
@@ -185,12 +185,14 @@ def check(page, demo):
     expect(row(active)).to_have_attribute("data-state", "running")
     row(active).get_by_role("button", name="取消", exact=True).tap()
     expect(root.locator("#inline-queue")).to_be_hidden(timeout=12000)
-    queue.locator(".incomplete-tasks summary").tap()
+    expect(queue.locator(".task-empty")).to_be_visible()
+    expect(queue.locator("[data-job-id], [data-take-id], details")).to_have_count(0)
+    ended = {item["id"]: item for item in demo.state()["recent"]}
     assert demo.started == [cold, active, *order], demo.started
     for key in (active, removed):
-        expect(row(key)).to_have_attribute("data-state", "cancelled")
-    expect(row(failed)).to_have_attribute("data-state", "error")
-    expect(row(failed)).to_contain_text("模拟生成失败")
+        assert ended[key]["state"] == "cancelled"
+    assert ended[failed]["state"] == "error"
+    assert ended[failed]["info"] == "模拟生成失败"
     check_layout()
 
     badge=root.locator("#works-badge")
@@ -220,7 +222,9 @@ def check(page, demo):
     expect(run).to_have_text("提交任务")
     expect(inline.locator("[data-job-id]")).to_have_count(0)
     expect(badge).to_have_text("4")
-    queue.locator("[data-take-id]").first.get_by_role("button", name="播放", exact=True).tap()
+    root.locator("#open-works").tap()
+    cards.first.get_by_role("button", name="播放", exact=True).tap()
+    root.locator("#section-back").tap()
     expect(badge).to_have_text("3")
     open_demo()
     expect(badge).to_have_text("3")
@@ -266,7 +270,10 @@ def check(page, demo):
     assert [item["text"] for item in batch] == lines
     expect(dialog).to_be_hidden()
     expect(badge).to_have_text("3")
-    expect(queue.locator(".take-new")).to_have_count(3)
+    expect(queue.locator(".task-empty")).to_be_visible()
+    expect(queue.locator("[data-take-id]")).to_have_count(0)
+    root.locator("#open-works").tap()
+    expect(root.locator("#takes .take-new")).to_have_count(3)
     expect(script).to_have_value(original)
     state = demo.state()
     assert len(state["takes"]) == before + 9
@@ -275,7 +282,7 @@ def check(page, demo):
     assert [take["text"] for take in generated] == lines
     assert all(take["voice"] == 2 for take in generated)
     for line in lines:
-        expect(root.locator("#compose-takes .take-title").filter(has_text=line)).to_have_count(1)
+        expect(root.locator("#takes .take-title").filter(has_text=line)).to_have_count(1)
     assert not errors, errors
 
 
@@ -353,7 +360,10 @@ def check_inline_queue(page, demo):
     assert edited["kind"] == "edit" and edited["sourceId"] == original["id"] and edited["speed"] == 96
     root.locator('[data-page="compose"]').tap()
     expect(script).to_have_value("待移除的台词。")
-    expect(root.locator("#compose-takes .take-title").filter(has_text=line)).to_have_count(1)
+    expect(root.locator("#compose-takes [data-take-id]")).to_have_count(0)
+    root.locator("#open-works").tap()
+    root.locator('[data-scope="compose"]').tap()
+    expect(root.locator("#takes .take-title").filter(has_text=line)).to_have_count(1)
     assert not errors, errors
 
 
@@ -444,12 +454,14 @@ def check_queued_edit(page, demo):
     check_layout()
     row(active).get_by_role("button", name="取消", exact=True).tap()
     expect(root.locator("#inline-queue")).to_be_hidden(timeout=12000)
-    queue.locator(".incomplete-tasks summary").tap()
-    expect(row(active)).to_have_attribute("data-state", "cancelled")
-    expect(row(failed)).to_have_attribute("data-state", "error")
+    expect(queue.locator(".task-empty")).to_be_visible()
+    expect(queue.locator("[data-job-id], [data-take-id], details")).to_have_count(0)
+    ended = {item["id"]: item for item in demo.state()["recent"]}
+    assert ended[active]["state"] == "cancelled"
+    assert ended[failed]["state"] == "error"
     for job in (cancelled_edit, failed_edit):
-        expect(row(job)).to_have_attribute("data-state", "skipped")
-    expect(queue.locator(".take-new")).to_have_count(1)
+        assert ended[job]["state"] == "skipped"
+    expect(root.locator("#works-badge")).to_have_text("4")
     assert demo.started == [active, failed, source, other, edit, last], demo.started
     takes = demo.state()["takes"]
     assert len(takes) == before + 4
@@ -470,8 +482,12 @@ def check_queued_edit(page, demo):
     assert response.value.ok, response.value.json()
     data = response.value.request.post_data_json["data"]
     assert data["sourceId"] == target["id"] and not data.get("sourceJobId")
-    expect(queue.locator(".take-new")).to_have_count(2)
-    expect(queue.locator(f'[data-take-id="{result["id"]}"]')).to_be_visible()
+    expect(root.locator("#works-badge")).to_have_text("5")
+    expect(queue.locator("[data-take-id]")).to_have_count(0)
+    root.locator("#open-works").tap()
+    root.locator('[data-scope="edit"]').tap()
+    expect(root.locator("#takes .take-new")).to_have_count(2)
+    expect(root.locator(f'#takes [data-take-id="{result["id"]}"]')).to_be_visible()
     assert not errors, errors
 
 

@@ -134,7 +134,7 @@
   let transcription = null, fileTarget = "";
   let draft = {...defaults}, takes = [], models = [], page = "compose", job = "";
   let canTranscribe = false;
-  let section = "compose", showDetails = false;
+  let section = "compose";
   let activeTasks = [], recentTasks = [];
   let supportsQueuedEdit = false;
   let queueRevision = 0;
@@ -260,23 +260,17 @@
   const inlineQueue=make("section");
   inlineQueue.id="inline-queue";
   inlineQueue.setAttribute("aria-label","进行中和等待中的任务");
-  const incomplete=make("details",undefined,"incomplete-tasks");
-  const incompleteTitle=make("summary");
-  const incompleteRows=make("div");
-  incomplete.append(incompleteTitle,incompleteRows);
+  const taskList=make("section",undefined,"inline-takes");
+  const taskHeading=make("div",undefined,"voice-title");
+  taskHeading.append(make("h2","任务列表"));
+  taskList.append(taskHeading,inlineQueue,taskEmpty);
 
   function updateQueueEntry() {
-    if (!inlineQueue.isConnected) return;
-    const running=job && !recognizing();
-    inlineQueue.hidden=!running;
-    renderQueue(inlineQueue,running ? activeTasks : []);
-    const issues=recentTasks.filter(item=>item.state!=="ok");
-    incomplete.hidden=!issues.length;
-    const label="未完成记录 · "+issues.length;
-    if (incompleteTitle.textContent!==label) incompleteTitle.textContent=label;
-    renderQueue(incompleteRows,issues,true);
-    taskEmpty.hidden=!!running || !!issues.length ||
-      takes.some(take=>takeSection(take)===page);
+    if (!taskList.isConnected) return;
+    const tasks=recognizing() ? [] : activeTasks;
+    inlineQueue.hidden=!tasks.length;
+    taskEmpty.hidden=!!tasks.length;
+    renderQueue(inlineQueue,tasks);
   }
   function updateJobButton() {
     const run=get("generate");
@@ -318,14 +312,7 @@
   const mainPages=["compose","design","clone","edit"];
   const previewEntry=preview && new URLSearchParams(location.search).get("page");
   if (mainPages.includes(previewEntry)) page=section=previewEntry;
-  for (const key of mainPages) {
-    const results=make("div",undefined,"inline-takes");
-    results.id=key+"-takes";
-    results.hidden=true;
-    get(key+"-page").append(results);
-  }
-
-  function showPage(next, {parent=section, scope="all", pickFor=false, details=false, query="", order=workOrders[0]}={}) {
+  function showPage(next, {parent=section, scope="all", pickFor=false, query="", order=workOrders[0]}={}) {
     if (!Object.prototype.hasOwnProperty.call(titles,next)) return;
     if (preview) modelPickerRevision++;
     flushDraft();
@@ -337,7 +324,6 @@
     referencePick = pickFor;
     workScope = scope;
     workOrder = order;
-    showDetails = details;
     get("works-query").value = query;
     for (const key of Object.keys(titles)) get(key+"-page").hidden = key !== next;
     for (const item of root.querySelectorAll("[data-page]")) {
@@ -350,26 +336,21 @@
     get("section-back").hidden = !nested;
     const navigation = root.querySelector(".voice-nav");
     const dock = root.querySelector(".voice-dock");
-    // Keep just one live player list, including when returning from the reference picker.
-    for (const id of ["takes",...mainPages.map(key=>key+"-takes")]) {
-      const list=get(id);
-      list.replaceChildren();
-      if (id!=="takes") list.hidden=true;
+    get("takes").replaceChildren();
+    if (nested) {
+      taskList.remove();
+      navigation.before(dock);
+    } else {
+      taskList.id=next+"-takes";
+      get(next+"-page").append(dock,taskList);
     }
-    if (!nested) get(next+"-takes").before(dock);
-    else navigation.before(dock);
     navigation.hidden = nested;
     get("import-wave").hidden = next !== "works" || !!referencePick;
     if (isStudio(next)) paintStudio();
     root.querySelector(".voice-content").scrollTop = 0;
     if (next==="compose") paintCompose();
     if (next==="edit") paintEdit();
-    if (!nested) paintWorks(true);
-    if (next === "works") {
-      paintWorks();
-      const opened=get("takes").querySelector(".take-details[open]");
-      if (opened) markViewed([opened.closest("[data-take-id]")]);
-    }
+    if (next === "works") paintWorks();
     if (next === "models") paintModels();
     updateJobButton();
   }
@@ -825,7 +806,7 @@
     }
     queueRevision++;
     setQueue({...data,queue:data.queue || (data.job ? [{id:data.job,kind:data.jobKind}] : []),recent:data.recent || []});
-    showPage(page,{scope:workScope,pickFor:referencePick,details:showDetails});
+    showPage(page,{scope:workScope,pickFor:referencePick});
     if (job) pollJob();
     else if (preview && !canTranscribe) status("本机转录组件未就绪，自动转录暂不可用。",true);
   }
@@ -938,7 +919,6 @@
 
   function filterWorks(scope) {
     stopAudio();
-    if (scope!==workScope) showDetails=false;
     workScope=scope;
     paintWorks();
     root.querySelector(".voice-content").scrollTop=0;
@@ -964,25 +944,14 @@
     return results.sort(workOrder.compare);
   }
 
-  function paintWorks(inline = false, keepCards = false) {
-    const list = get(inline ? page+"-takes" : "takes");
-    const picking = !inline && referencePick;
+  function paintWorks(keepCards = false) {
+    const list = get("takes");
+    const picking = referencePick;
     // Queue completions add new takes while another card may be playing or expanded.
     const cards=keepCards && new Map([...list.children].map(card=>[card.dataset.takeId,card]));
     list.replaceChildren();
     if (picking && picking!=="edit") list.append(make("p","请选择 1 至 12 秒的音频作为参考音色。"));
-    const visible=inline ? takes.filter(take=>takeSection(take)===page) : libraryResults();
-    if (inline) {
-      list.hidden = false;
-      const heading = make("div",undefined,"voice-title");
-      const actions = make("div",undefined,"compose-takes-actions");
-      actions.append(button("全部作品",()=>showPage("works")),
-                     button("详细信息",()=>showPage("works",{scope:page,details:true})));
-      heading.append(make("h2","任务列表"),actions);
-      list.append(heading,inlineQueue,incomplete,taskEmpty);
-      updateQueueEntry();
-      if (!visible.length) return;
-    }
+    const visible=libraryResults();
     if (!visible.length) {
       paintUnread();
       const query=get("works-query").value.trim();
@@ -1062,18 +1031,12 @@
       }
       else {
         actions.append(button("导出",() => exportTake(take)),button("裁剪",() => trim(take)),button("编辑",()=>selectEditSource(take)),
-          inline ? button("删除",() => confirmDeleteTake(take),"voice-delete") : button("作品操作",() => more(take)));
+          button("作品操作",() => more(take)));
         actions.classList.add("take-actions");
-        [...actions.children].forEach((control,i)=>tools.withIcon(control,["export","scissors","edit",inline?"remove":"more"][i]));
+        [...actions.children].forEach((control,i)=>tools.withIcon(control,["export","scissors","edit","more"][i]));
       }
       const actionArea=picking ? card : takeActionPanel(card,line,list.id);
       actionArea.append(actions);
-      if (!inline && showDetails) {
-        const details=make("details",undefined,"take-details");
-        details.open=take===visible[0];
-        details.append(make("summary","作品详情"),tools.takeInfo(take,cloneLanguageNames.get(take.language)));
-        card.append(details);
-      }
       if (!picking && isStudio(take.kind)) {
         const reuse=make("div",undefined,"voice-options reuse-actions");
           reuse.append(button("保存音色",()=>saveTakeVoice(take)));
@@ -1087,7 +1050,7 @@
       }
       list.append(card);
     }
-    if (!inline) paintUnread();
+    paintUnread();
   }
   function modal(title,...items) {
     get("dialog-title").textContent = title;
@@ -1601,7 +1564,7 @@
       if (edit.sourceId===take.id) { clearEditSource();queueSave();if (page==="edit") paintEdit(); }
       if (page==="compose") paintCompose();
       if (isStudio(page)) paintStudio();
-      paintWorks(page!=="works"); status("作品已删除");
+      paintWorks(); status("作品已删除");
     });
   }
   async function trim(take,returnToEditor,limit=12000) {
@@ -1982,7 +1945,7 @@
     const row=make("section",undefined,"task-row");
     row.dataset.jobId=item.id;
     row.dataset.state=state;
-    const selectable=(state==="running" || state==="waiting") && canEditTask(item);
+    const selectable=canEditTask(item);
     const body=selectable ? button("",()=>chooseQueuedEdit(item,body),"task-select") : row;
     if (selectable) {
       body.setAttribute("aria-label","选择"+taskLabel(item)+"进行声音编辑，"+item.text);
@@ -1993,26 +1956,24 @@
     body.append(name);
     if (item.text) body.append(make("span",item.text.trim(),"task-text"));
     body.append(make("span","","task-status"));
-    if (state==="running" || state==="waiting") {
-      const waiting=state==="waiting";
-      const remove=button(waiting?"移除":"取消",async ()=>{
-        remove.disabled=true;
-        try {
-          await cancelJob(item.id,waiting);
-        } finally {
-          remove.disabled=false;
-        }
-      });
-      if (selectable) {
-        const actions=make("div",undefined,"task-actions");
-        const follow=button("声音编辑",()=>chooseQueuedEdit(item,follow),"task-follow");
-        actions.append(follow,remove);
-        row.append(actions);
-      } else row.append(remove);
-    }
+    const waiting=state==="waiting";
+    const remove=button(waiting?"移除":"取消",async ()=>{
+      remove.disabled=true;
+      try {
+        await cancelJob(item.id,waiting);
+      } finally {
+        remove.disabled=false;
+      }
+    });
+    if (selectable) {
+      const actions=make("div",undefined,"task-actions");
+      const follow=button("声音编辑",()=>chooseQueuedEdit(item,follow),"task-follow");
+      actions.append(follow,remove);
+      row.append(actions);
+    } else row.append(remove);
     return row;
   }
-  function renderQueue(list,items,history=false) {
+  function renderQueue(list,items) {
     // Keep existing controls under the user's finger while the engine updates progress.
     const rows=new Map([...list.children].map(el=>[el.dataset.key,el]));
     let index=0;
@@ -2026,17 +1987,11 @@
     function entry(item,state,detail) {
       const key=state+"-"+item.id;
       const row=place(key,()=>taskRow(item,state));
-      row.classList.toggle("task-selected",!history && page==="edit" && edit.sourceJobId===item.id);
+      row.classList.toggle("task-selected",page==="edit" && edit.sourceJobId===item.id);
       const text=row.querySelector(".task-status");
       if (text.textContent!==detail) text.textContent=detail;
     }
-    if (history) {
-      for (const item of items) {
-        const detail=item.state==="cancelled" ? "已取消"
-          : item.state==="skipped" ? item.info || "已跳过" : "失败 · "+item.info;
-        entry(item,item.state,detail);
-      }
-    } else if (items.length) {
+    if (items.length) {
       const first=items[0];
       const stage=first.info?.replace(/ · 本机 CPU(?: · \d+ 秒)?$/, "") || "正在准备…";
       entry(first,"running",stage);
@@ -2176,8 +2131,7 @@
         data=await api("state");
         if (version!==queueRevision) return;
         await updateState(data);
-        if (page==="works") paintWorks(false,true);
-        else if (mainPages.includes(page)) paintWorks(true,true);
+        if (page==="works") paintWorks(true);
       }
       if (version!==queueRevision) return;
       setQueue(data);

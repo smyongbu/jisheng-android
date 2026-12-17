@@ -270,8 +270,13 @@ class Tour:
             assert editor.evaluate("el=>el.scrollHeight===el.clientHeight"), "单段参考音频需要滚动"
         self.close()
         self.view("13-inline",root.locator("#compose-takes"))
-        tap(root.locator("#compose-takes"),"更多")
-        tap(root.locator("#compose-takes"),"删除")
+        expect(root.locator("#compose-takes .task-empty")).to_be_visible()
+        root.locator("#open-works").tap()
+        root.locator('[data-scope="compose"]').tap()
+        card = root.locator("#takes [data-take-id]").first
+        tap(card,"更多")
+        tap(card,"作品操作")
+        tap(dialog,"删除作品")
         self.modal("14-inline-delete")
         tap(dialog,"取消")
 
@@ -293,7 +298,9 @@ class Tour:
             self.dialog.get_by_role("button",name="删除",exact=True).first.click()
             self.modal(label+"-delete")
             self.close()
-        results=self.root.locator("#design-takes")
+        self.root.locator("#open-works").tap()
+        self.root.locator('[data-scope="design"]').tap()
+        results=self.root.locator("#takes")
         self.view("18-design-results",results)
         expect(results.locator(".take-action-panel")).to_be_hidden()
         results.locator(".take-title").tap()
@@ -344,20 +351,28 @@ class Tour:
         self.modal("27-recording")
         tap(dialog,"取消录音")
         expect(dialog).to_be_hidden()
-        card=root.locator("#clone-takes [data-take-id]").first
+        root.locator("#open-works").tap()
+        root.locator('[data-scope="clone"]').tap()
+        card=root.locator("#takes [data-take-id]").first
         self.view("28-clone-result",card)
         card.locator(".take-title").tap()
         expect(card.locator(".take-action-panel")).to_be_visible()
-        expect(root.locator("#clone-takes .take-action-panel:visible")).to_have_count(1)
+        expect(root.locator("#takes .take-action-panel:visible")).to_have_count(1)
         expect(card.get_by_role("button",name="对比试听",exact=True)).to_have_count(0)
 
     def works(self):
         root, dialog = self.root, self.dialog
         self.jump("compose")
-        tap(root.locator("#compose-takes"),"详细信息")
-        expect(root.locator(".take-details").first).to_have_attribute("open","")
-        self.view("30-details")
-        self.view("31-expanded",root.locator(".take-details").first)
+        root.locator("#open-works").tap()
+        root.locator('[data-scope="compose"]').tap()
+        card=root.locator("#takes [data-take-id]").first
+        tap(card,"更多")
+        tap(card,"作品操作")
+        self.modal("30-details")
+        dialog.locator(".take-details summary").tap()
+        expect(dialog.locator(".take-details")).to_have_attribute("open","")
+        self.view("31-expanded",dialog.locator(".take-details"))
+        self.close()
         expect(root.locator('[data-scope="compose"]')).to_have_attribute("aria-pressed","true")
         root.locator("#show-all").click()
         self.view("32-works")
