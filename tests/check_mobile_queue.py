@@ -178,6 +178,7 @@ def check(page, demo):
     expect(queue.locator("[data-take-id]")).to_have_count(1)
     expect(root.locator("#tasks-badge")).to_have_text("4")
     expect(root.locator("#clone-asr")).to_be_disabled()
+    expect(root.locator("#clone-asr-hint")).to_have_text("队列运行中，完成后可转录")
     root.locator("#clone-text").fill("接着生成克隆。")
     clone = submit("clone")
     root.locator('[data-page="edit"]').tap()

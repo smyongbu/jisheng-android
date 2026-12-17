@@ -553,6 +553,10 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .ref-footer{display:grid;grid-template-columns:1fr 2fr;gap:10px;flex-shrink:0;padding-top:8px}
 /* Reference editor. Shared heading, scrolling and footer rules belong to the sheet. */
 #phoneApp .ref-editor>.ref-audio-title:first-child{margin-top:0}
+#phoneApp .asr-hint{margin:4px 0;color:var(--muted);font-size:.83rem;line-height:1.45}
+#phoneApp .form-section>.asr-hint{text-align:right;margin-top:0}
+#phoneApp .ref-durations{margin-left:auto;text-align:right;font-size:.83rem;line-height:1.25;font-variant-numeric:tabular-nums}
+#phoneApp .ref-record-budget{margin:0;color:var(--muted)}
 #phoneApp .ref-audio-title small{font-size:.81rem;color:var(--muted);font-variant-numeric:tabular-nums}
 #phoneApp .ref-audio-title:has(small) output{color:var(--green)}
 #phoneApp .ref-actions{

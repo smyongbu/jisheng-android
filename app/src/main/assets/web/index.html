@@ -133,9 +133,10 @@
         <section class="form-section">
           <div class="voice-title">
             <label for="clone-transcript">录音原话</label>
-            <button class="voice-link title-tool" type="button" id="clone-asr">自动转录</button>
+            <button class="voice-link title-tool" type="button" id="clone-asr" aria-describedby="clone-asr-hint">自动转录</button>
             <output id="clone-transcript-count" for="clone-transcript"></output>
           </div>
+          <p id="clone-asr-hint" class="asr-hint" role="status" hidden></p>
           <textarea rows="2" id="clone-transcript" maxlength="260" placeholder="填写与参考录音一致的原话" required></textarea>
         </section>
         <section class="form-section">
@@ -169,9 +170,10 @@
         <section class="form-section">
           <div class="voice-title">
             <label for="edit-text">音频原话</label>
-            <button id="edit-asr" class="voice-link title-tool" type="button">识别原话</button>
+            <button id="edit-asr" class="voice-link title-tool" type="button" aria-describedby="edit-asr-hint">识别原话</button>
             <output id="edit-count" for="edit-text"></output>
           </div>
+          <p id="edit-asr-hint" class="asr-hint" role="status" hidden></p>
           <textarea id="edit-text" rows="3" maxlength="1500" placeholder="填写与音频一致的原话，中文可自动识别"></textarea>
         </section>
         <section class="form-section" id="rhythm-card">

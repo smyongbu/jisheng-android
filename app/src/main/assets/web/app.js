@@ -305,6 +305,17 @@
     recentWorks.replaceChildren();
     appendTakeCards(recentWorks,visible,cards);
   }
+  function transcriptionBlockReason() {
+    if (recognizing()) return "正在转录，请稍候";
+    if (job) return "队列运行中，完成后可转录";
+    if (working) return "文件处理中，完成后可转录";
+    return "";
+  }
+  function updateTranscriptionControl(control,hint,reason) {
+    control.disabled=!!reason;
+    hint.hidden=control.hidden || !reason;
+    if (hint.textContent!==reason) hint.textContent=reason;
+  }
   function updateJobButton() {
     const run=get("generate");
     const exclusive=recognizing();
@@ -314,11 +325,16 @@
     const noVoice=page==="compose" && !usesReference() && draft.voice<0;
     run.disabled=working || (!exclusive && (missing ? !models[index] || !!job : noVoice));
     const recognitionAvailable = canTranscribe || !!models[asrIndex];
-    get("edit-asr").disabled=working || !!job || !edit.sourceId || !recognitionAvailable;
+    const blocked=transcriptionBlockReason();
+    const unavailable=recognitionAvailable ? "" : "中文识别暂不可用";
+    updateTranscriptionControl(get("edit-asr"),get("edit-asr-hint"),
+      !edit.sourceId ? "请先选择原音频" : unavailable || blocked);
     get("choose-queued-edit").hidden=!supportsQueuedEdit;
     get("open-batch").disabled=working || exclusive;
     for (const field of get("edit-page").querySelectorAll(":scope > .form-section")) field.inert=exclusive;
-    get("clone-asr").disabled=working || !!job || !studio.clone.refId || !recognitionAvailable;
+    updateTranscriptionControl(get("clone-asr"),get("clone-asr-hint"),
+      !studio.clone.refId ? "请先选择参考录音" : unavailable || blocked);
+    editor.updateTranscription();
     updateQueueEntry();
     run.classList.toggle("job-active",exclusive);
     if (exclusive) run.replaceChildren(make("span","正在转录"),make("span","取消处理","cancel-label"));
@@ -1251,7 +1267,7 @@
     upload:uploadWave, refresh:updateState, takes:()=>takes, busy:()=>working,
     transcriptFor:take=>voiceLibrary.dots.find(row=>row.id===take.id)?.transcript ?? referenceText(take),
     back:openVoiceSettings,
-    canTranscribe:()=>canTranscribe,
+    canTranscribe:()=>canTranscribe, transcriptionBlockReason, updateTranscriptionControl,
     transcribe:take=>new Promise((resolve,reject)=>{
       if (job || working) return reject(new Error("请等当前任务完成"));
       editorASR={resolve,reject};

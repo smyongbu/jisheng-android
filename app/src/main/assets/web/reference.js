@@ -5,8 +5,11 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     upload,refresh,trim,takes,transcribe,save,back,referenceText}=host;
   const dialog=get("voice-dialog");
   const lookup=id=>takes().find(t=>t.id===id);
+  const maxReferenceMillis=12000;
   const total=()=>form.clips.reduce((sum,t)=>sum+t.duration,0);
   const seconds=ms=>(ms/1000).toFixed(2).replace(/0$/,"")+" 秒";
+  const remainingRecording=()=>Math.max(0,maxReferenceMillis-total());
+  const recordingBudget=ms=>ms ? "还可录 "+(ms/1000).toFixed(3).replace(/\.?0+$/,"")+" 秒" : "已无录音时长，请先裁剪或移除片段";
   const transcriptFor=host.transcriptFor || referenceText;
   let form=null, recording=null, uploadSession=null;
   function actionButton(icon,title,action,cls="voice-link") {
@@ -17,7 +20,12 @@ window.createReferenceEditor = function createReferenceEditor(host) {
   function shortcuts(action) {
     const row=make("div",undefined,"ref-actions");
     for (const [id,title] of [["upload","上传音频"],["record","开始录音"],["works","从作品选"]]) {
-      row.append(actionButton(id,title,()=>action(id),"ref-"+id));
+      const control=actionButton(id,title,()=>action(id),"ref-"+id);
+      if (id==="record") {
+        control.disabled=remainingRecording()===0 || form.clips.length>=6;
+        control.setAttribute("aria-describedby","ref-record-budget");
+      }
+      row.append(control);
     }
     return row;
   }
@@ -125,9 +133,11 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     if (action==="works") return chooseWork();
     if (action==="record") {
       const session=form;
+      const maxMillis=remainingRecording();
+      if (!maxMillis) return dialogStatus("请先裁剪或移除片段",true);
       await beginRecording({
-        maxSeconds:60, importKind:"wav",
-        hint:"建议录制 3 至 10 秒清晰人声，最长录制 60 秒。",
+        maxMillis, importKind:"wav", referenceBudget:true,
+        hint:"参考录音合计达到 12 秒后自动停止。",
         isActive:()=>form===session && dialog.open,
         restore:render,
         accept:take=>append(session,take)
@@ -220,10 +230,12 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     const time=make("output","00:00","ref-time");
     time.setAttribute("aria-label","录音时长");
     time.setAttribute("role","timer");
-    clock.append(time,make("span","/ "+clockTime(rec.maxSeconds)));
+    const maxSeconds=rec.maxMillis/1000;
+    const limit=make("span",rec.referenceBudget ? recordingBudget(rec.maxMillis) : "/ "+clockTime(maxSeconds));
+    clock.append(time,limit);
     const progress=make("progress");
     progress.setAttribute("aria-label","录音进度");
-    progress.max=rec.maxSeconds;
+    progress.max=maxSeconds;
     progress.value=0;
     panel.append(clock,progress,make("p",rec.hint.replace("，","。\n")));
     const footer=make("div",undefined,"ref-footer ref-recorder-actions");
@@ -231,11 +243,15 @@ window.createReferenceEditor = function createReferenceEditor(host) {
       actionButton("stop","停止录音",()=>endRecording(false),"voice-primary"));
     const start=performance.now();
     rec.timer=setInterval(()=>{
-      const elapsed=Math.min(rec.maxSeconds,(performance.now()-start)/1000);
+      const elapsed=Math.min(maxSeconds,(performance.now()-start)/1000);
       progress.value=elapsed;
+      if (rec.referenceBudget && elapsed<maxSeconds) {
+        const remaining=Math.min(rec.maxMillis,Math.ceil((rec.maxMillis-elapsed*1000)/100)*100);
+        limit.textContent=recordingBudget(remaining);
+      }
       const label=clockTime(Math.floor(elapsed));
       if (time.textContent!==label) time.textContent=label;
-      if (elapsed>=rec.maxSeconds) endRecording(false);
+      if (elapsed>=maxSeconds) endRecording(false,true);
     },100);
     modal("正在录音",panel,footer);
   }
@@ -243,12 +259,12 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     if (recording) throw new Error("请先结束当前录音");
     if (host.busy()) throw new Error("请等待当前文件操作完成");
     stopAudio();
-    const rec={...options,options};
+    const rec={...options,options,maxMillis:options.maxMillis ?? options.maxSeconds*1000};
     recording=rec;
     recordingStatus("正在打开麦克风…",button("取消录音",()=>endRecording(true)));
     try {
-      if (preview) await VoiceInput.start(rec.maxSeconds);
-      else await api("recordStart",{maxSeconds:rec.maxSeconds});
+      if (preview) await VoiceInput.start(rec.maxMillis/1000);
+      else await api("recordStart",{maxMillis:rec.maxMillis});
       if (rec.cancelled || recording!==rec) return;
       rec.ready=true;
       if (!rec.isActive() || document.hidden) return endRecording(true);
@@ -263,7 +279,7 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     else recordingStatus("录音未完成",button("重试",()=>beginRecording(rec.options),"voice-primary"));
     dialogStatus(error.message,true);
   }
-  async function endRecording(cancel) {
+  async function endRecording(cancel,atLimit=false) {
     const rec=recording;
     if (!rec || rec.stopping) return;
     rec.stopping=true;
@@ -278,7 +294,7 @@ window.createReferenceEditor = function createReferenceEditor(host) {
       return;
     }
     try {
-      const result=preview ? await VoiceInput.stop(cancel) : await api("recordStop",{cancel});
+      const result=preview ? await VoiceInput.stop(cancel) : await api("recordStop",{cancel,atLimit});
       if (!rec.isActive()) return;
       if (cancel) return rec.restore ? rec.restore() : dialog.close();
       const saved=preview ? await upload(result,rec.importKind) : result;
@@ -323,7 +339,7 @@ window.createReferenceEditor = function createReferenceEditor(host) {
 
   async function materialize(session) {
     if (form!==session) throw new Error("已退出编辑");
-    if (total()<1000 || total()>12000) throw new Error("录音总长需为 1 至 12 秒，请添加或裁剪音频");
+    if (total()<1000 || total()>maxReferenceMillis) throw new Error("录音总长需为 1 至 12 秒，请添加或裁剪音频");
     if (session.clips.length===1) return session.clips[0];
     if (!session.mix) {
       const ids=session.clips.map(t=>t.id);
@@ -366,6 +382,19 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     clip.append(heading,player(take),tools);
     return clip;
   }
+  function updateTranscription() {
+    const control=get("ref-editor-asr");
+    if (!control || !form) return;
+    const length=total();
+    const blocked=host.transcriptionBlockReason();
+    const reason=!length ? "请先添加参考录音"
+      : length<1000 || length>maxReferenceMillis ? "参考录音需合计 1 至 12 秒"
+      : !host.canTranscribe() ? "请先导入中文识别模型" : blocked;
+    const hint=get("ref-editor-asr-hint");
+    host.updateTranscriptionControl(control,hint,reason);
+    // The empty textarea already tells users to add a recording.
+    if (!length) hint.hidden=true;
+  }
   function render() {
     stopAudio();
     if (!form) return;
@@ -380,16 +409,21 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     title.append(name);
     const head=make("div",undefined,"ref-heading ref-audio-title");
     const length=total();
-    const info=make("output",clips.length?"合计 "+seconds(length):"合计 1 至 12 秒");
-    const invalid=length<1000 || length>12000;
+    const info=make("output","合计 "+seconds(length));
+    const invalid=length<1000 || length>maxReferenceMillis;
     if (clips.length && invalid) info.className="visual-error";
     head.append(make("strong","参考音频"));
     if (clips.length) head.append(make("small",clips.length+" / 6 段"));
-    head.append(info);
     if (!accept) fields.append(title);
+    const budget=make("p",clips.length>=6 ? "已添加 6 段，请先移除一段" : recordingBudget(remainingRecording()),"ref-record-budget");
+    budget.id="ref-record-budget";
+    const durations=make("div",undefined,"ref-durations");
+    if (clips.length) durations.append(info);
+    durations.append(budget);
+    head.append(durations);
     fields.append(head,shortcuts(input));
     clips.forEach((take,index)=>fields.append(clipCard(take,index)));
-    if (clips.length && invalid) fields.append(make("p",length>12000?"请裁剪或移除片段，合计不超过 12 秒。":"请再添加录音，合计至少 1 秒。","visual-error"));
+    if (clips.length && invalid) fields.append(make("p",length>maxReferenceMillis?"请裁剪或移除片段，合计不超过 12 秒。":"请再添加录音，合计至少 1 秒。","visual-error"));
     if (clips.length>1 && !invalid) {
       if (form.mix) {
         const combined=player(form.mix);
@@ -414,7 +448,7 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     text.value=form.transcript;
     const count=make("output",text.value.length+" / "+text.maxLength);
     count.htmlFor.add(text.id);
-    text.placeholder="按录音顺序填写原话";
+    text.placeholder=clips.length ? "按录音顺序填写原话" : "请先添加参考录音";
     const review=make("p","录音片段已调整，请核对原话。","visual-error");
     review.hidden=!form.review;
     text.oninput=()=>{
@@ -429,12 +463,16 @@ window.createReferenceEditor = function createReferenceEditor(host) {
       const mix=await materialize(session);
       if (session===form) putText(session,await transcribe(mix));
     }));
-    recognize.hidden=!host.canTranscribe();
-    recognize.disabled=invalid;
+    recognize.id="ref-editor-asr";
+    const asrHint=make("p",undefined,"asr-hint");
+    asrHint.id="ref-editor-asr-hint";
+    asrHint.setAttribute("role","status");
+    asrHint.hidden=true;
+    recognize.setAttribute("aria-describedby",asrHint.id);
     line.append(label);
     tools.append(actionButton("file","导入 TXT",importText),recognize,count);
     script.append(text,tools);
-    fields.append(line,script,review);
+    fields.append(line,script,asrHint,review);
     const footer=make("div",undefined,"ref-footer");
     const submit=button(accept?"使用参考录音":"保存音色",async ()=>{
       const title=name.value.trim();
@@ -467,8 +505,9 @@ window.createReferenceEditor = function createReferenceEditor(host) {
     if (form.tools) modal("整段音色设置",form.tools,fields,footer);
     else if (accept) modal("编辑参考录音",fields,footer);
     else modal(row?"编辑音色":"新建音色",fields,footer);
+    updateTranscription();
     dialog.scrollTop=0;
     fields.scrollTop=scroll;
   }
-  return {open,openReference,exit,stepBack,beginRecording};
+  return {open,openReference,exit,stepBack,beginRecording,updateTranscription};
 };

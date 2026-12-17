@@ -45,7 +45,7 @@ public final class MainActivity extends Activity {
     private volatile int scannedIndex = -1;
     private String exportId;
     private int permissionRequest;
-    private int recordingLimit;
+    private int recordingLimitMillis;
     private boolean resumed;
     private boolean keyboardVisible;
     private VoiceRecorder recorder;
@@ -261,8 +261,8 @@ public final class MainActivity extends Activity {
                     importScanned(id,data);
                     break;
                 case "pick": pick(id,data); break;
-                case "recordStart": startRecording(id,data.optInt("maxSeconds",60)); break;
-                case "recordStop": stopRecording(id,data.optBoolean("cancel")); break;
+                case "recordStart": startRecording(id,data.optInt("maxMillis",60_000)); break;
+                case "recordStop": stopRecording(id,data.optBoolean("cancel"),data.optBoolean("atLimit")); break;
                 case "copy":
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("台词",data.getString("text")));
                     reply(id,new JSONObject(),null);
@@ -653,10 +653,10 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void startRecording(int id,int maxSeconds) throws IOException {
+    private void startRecording(int id,int maxMillis) throws IOException {
         ensureInputAvailable();
         if (!resumed) throw new IOException("请在应用前台开始录音");
-        recordingLimit=bounded(maxSeconds,1,60);
+        recordingLimitMillis=bounded(maxMillis,1,60_000);
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED) {
             openMicrophone(id);
             return;
@@ -677,7 +677,7 @@ public final class MainActivity extends Activity {
 
     private void openMicrophone(int id) {
         permissionRequest = 0;
-        VoiceRecorder session = new VoiceRecorder(recordingLimit);
+        VoiceRecorder session = new VoiceRecorder(recordingLimitMillis);
         recorder = session;
         session.start(getApplicationContext(),error->runOnUiThread(()->{
             if (error!=null && recorder==session) recorder = null;
@@ -685,7 +685,7 @@ public final class MainActivity extends Activity {
         }));
     }
 
-    private void stopRecording(int id,boolean cancel) throws Exception {
+    private void stopRecording(int id,boolean cancel,boolean atLimit) throws Exception {
         if (recorder==null) {
             if (permissionRequest!=0) {
                 reply(permissionRequest,null,new IOException("已取消录音"));
@@ -697,7 +697,7 @@ public final class MainActivity extends Activity {
         }
         VoiceRecorder session = recorder;
         recorder = null;
-        session.stop();
+        if (cancel || !atLimit) session.stop();
         runFile(id,()->session.finish(this,cancel));
     }
 
