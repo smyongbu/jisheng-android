@@ -97,6 +97,8 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .voice-options{margin-top:10px}
 #phoneApp .voice-options button{flex:1;min-width:0;font-size:.94rem}
 #phoneApp .library-options{flex-wrap:wrap}
+#phoneApp #presets:not([hidden]){display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+#phoneApp #presets button{padding-inline:3px}
 #phoneApp #voice-grid>div{display:contents}
 #phoneApp .library-options button{
   flex:0 1 auto;

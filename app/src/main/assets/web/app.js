@@ -522,24 +522,31 @@
   function editSummary(take) {
     return [take.style || "原语气","语速 "+take.speed+"%"].join(" · ");
   }
-  function paintRhythms() {
+  function paintRhythmChoices() {
     const options=get("presets");
     const visible=rhythms.filter(row=>!row.hidden);
+    const shortcuts=visible.slice(0,8);
+    const selected=visible.find(row=>row.id===edit.preset);
+    if (selected && !shortcuts.includes(selected)) shortcuts[7]=selected;
     options.hidden=!visible.length;
-    options.replaceChildren(...visible.map(row=>{
+    options.replaceChildren(...shortcuts.map(row=>{
       const choice=button(row.name,()=>selectRhythm(row));
       choice.dataset.preset=row.id;
       choice.setAttribute("aria-pressed",String(row.id===edit.preset));
       return choice;
     }));
+  }
+  function paintRhythms() {
+    paintRhythmChoices();
     get("edit-prompt").value=edit.style;
     get("edit-percent").value=get("edit-speed").value=edit.speed;
     get("reset-rhythm").disabled=!hasAdjustments(edit);
   }
   function adjustEdit() {
-    edit.preset=matchingPreset(edit);
-    for (const choice of get("presets").children) {
-      choice.setAttribute("aria-pressed",String(Number(choice.dataset.preset)===edit.preset));
+    const selected=matchingPreset(edit);
+    if (selected!==edit.preset) {
+      edit.preset=selected;
+      paintRhythmChoices();
     }
     get("reset-rhythm").disabled=!hasAdjustments(edit);
     queueSave();
