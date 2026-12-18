@@ -311,9 +311,9 @@
     if (working) return "文件处理中，完成后可转录";
     return "";
   }
-  function updateTranscriptionControl(control,hint,reason) {
+  function updateTranscriptionControl(control,hint,reason,showHint=true) {
     control.disabled=!!reason;
-    hint.hidden=control.hidden || !reason;
+    hint.hidden=control.hidden || !reason || !showHint;
     if (hint.textContent!==reason) hint.textContent=reason;
   }
   function updateJobButton() {
@@ -328,7 +328,7 @@
     const blocked=transcriptionBlockReason();
     const unavailable=recognitionAvailable ? "" : "中文识别暂不可用";
     updateTranscriptionControl(get("edit-asr"),get("edit-asr-hint"),
-      !edit.sourceId ? "请先选择原音频" : unavailable || blocked);
+      !edit.sourceId ? "请先选择原音频" : unavailable || blocked,!!edit.sourceId);
     get("choose-queued-edit").hidden=!supportsQueuedEdit;
     get("open-batch").disabled=working || exclusive;
     for (const field of get("edit-page").querySelectorAll(":scope > .form-section")) field.inert=exclusive;
