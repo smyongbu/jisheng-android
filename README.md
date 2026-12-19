@@ -2,17 +2,17 @@
 
 给短视频配旁白，给故事里的角色挑声音，或者用自己的声音补录一句。即声在手机上生成音频，导入模型后，开飞行模式也能用。
 
-**[下载安卓安装包](https://github.com/smyongbu/jisheng-android/releases/latest)**　·　[第一次配音](#第一次配音)　·　[功能示例](#功能示例)　·　[挑选模型](#挑选模型)　·　[常见问题](#常见问题)
+**[下载 APK](https://github.com/smyongbu/jisheng-android/releases/latest)** · [入门](#第一次配音) · [功能](#功能示例) · [模型](#挑选模型) · [问答](#常见问题)
 
 **先听听四种内置音色**
 
-[▶ 女声 1](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/0.wav)　[▶ 女声 2](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/1.wav)　[▶ 男声 1](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/2.wav)　[▶ 男声 2](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/3.wav)
+[▶ 女声1](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/0.wav)  [▶ 女声2](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/1.wav)  [▶ 男声1](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/2.wav)  [▶ 男声2](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/3.wav)
 
-四段参考录音读的是同一句话，方便比较音色。也可以在即声里点「整段音色」旁的「试听」。
+这四段参考录音读的是同一句话。也可以在即声里点「整段音色」旁的「试听」。
 
 ## 第一次配音
 
-准备一台 **Android 9 或更高版本的 64 位 ARM 手机**。下图从左到右是导入模型、输入台词和导出作品，点图可放大。
+支持 **Android 9 及以上的 64 位 ARM 手机**。从左到右依次是导入模型、配音、导出。点图可放大。
 
 <p align="center">
   <img width="31%" src="docs/screens/models.png" alt="第一步，在本地模型页选择 DotTTS MeanFlow 的模型文件">
