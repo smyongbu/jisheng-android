@@ -4,12 +4,6 @@
 
 **[下载 APK](https://github.com/smyongbu/jisheng-android/releases/latest)** · [入门](#第一次配音) · [功能](#功能示例) · [模型](#挑选模型) · [问答](#常见问题)
 
-**先听听四种内置音色**
-
-点播放，按顺序听女声 1、女声 2、男声 1、男声 2。如果没有声音，点播放器的扬声器图标取消静音。
-
-https://github.com/user-attachments/assets/fd5e5a45-fbe3-44f0-a297-7eeaedf45ea0
-
 ## 第一次配音
 
 支持 **Android 9 及以上的 64 位 ARM 手机**。从左到右依次是导入模型、配音、导出。点图可放大。
