@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080a10">
+  <title>即声 · 安卓离线 AI 配音室</title>
+  <meta name="description" content="用即声在安卓手机上离线配音、设计音色、克隆声音和调整配音风格。听三段内置音色样音，查看真实界面与使用指南。">
+  <link rel="icon" href="assets/mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="site.js" defer></script>
+</head>
+<body id="home">
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="android" viewBox="0 0 24 24">
+      <path fill="currentColor" fill-rule="evenodd" stroke="none" d="M.6 18.5a11.6 11.6 0 0 1 5.7-9.3L4.4 5.9a.6.6 0 1 1 1-.6l2 3.4a12.2 12.2 0 0 1 9.2 0l2-3.4a.6.6 0 1 1 1 .6l-1.9 3.3a11.6 11.6 0 0 1 5.7 9.3ZM6 14.2a1 1 0 1 0 2 0 1 1 0 0 0-2 0Zm10 0a1 1 0 1 0 2 0 1 1 0 0 0-2 0Z"/>
+    </symbol>
+    <symbol id="play" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M5 4.5c0-1.8 1.9-2.9 3.5-2l12 7.5c1.5.9 1.5 3.1 0 4l-12 7.5c-1.6.9-3.5-.2-3.5-2Z"/>
+    </symbol>
+    <symbol id="pause" viewBox="0 0 24 24">
+      <path stroke-width="5" stroke-linecap="butt" d="M7.5 3v18m9-18v18"/>
+    </symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
+  <header class="masthead wrap">
+    <a class="brand" href="#home"><img src="assets/mark.svg" width="40" height="40" alt="">即声</a>
+    <nav id="navigation" aria-label="主导航">
+      <a href="#home" aria-current="location">首页</a>
+      <a href="#features">功能介绍</a>
+      <a href="#voices">声音试听</a>
+      <a href="#faq">常见问题</a>
+    </nav>
+    <button class="guide-button" data-guide aria-haspopup="dialog">
+      <svg aria-hidden="true"><use href="#android"/></svg>安卓使用指南
+    </button>
+    <button class="menu" aria-expanded="false" aria-controls="navigation" aria-label="展开导航">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M3 16h18"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="headline">
+      <div class="wrap hero-layout">
+        <div class="intro">
+          <h1 id="headline">把配音室<br><span>装进口袋。</span></h1>
+          <p>用即声，在安卓手机上完成 AI 配音、音色设计、<br class="wide">声音克隆与编辑。全程离线，声音只留在本机。</p>
+          <div class="hero-actions">
+            <button class="primary" data-track="morning" aria-label="试听配音，林间清晨">
+              <svg aria-hidden="true"><use href="#play"/></svg><span>试听配音</span>
+            </button>
+            <a href="#features" class="secondary">探索功能<svg class="down" aria-hidden="true"><use href="#arrow"/></svg></a>
+          </div>
+          <span class="feedback" role="status"></span>
+        </div>
+        <div class="stage">
+          <button class="device" aria-label="放大查看即声配音界面" aria-haspopup="dialog" data-detail="dubbing">
+            <span class="screen">
+              <span class="status" aria-hidden="true">
+                <span>9:41</span>
+                <i></i>
+                <svg viewBox="0 0 54 13" fill="currentColor" stroke="none">
+                  <path d="M1 11h11V1Zm16-7a12 12 0 0 1 16 0l-8 8Z"/>
+                  <rect x="37" y="2" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="1"/>
+                  <rect x="38.6" y="3.5" width="10.7" height="6" rx=".8"/><path d="M52.5 5h1v3h-1z"/>
+                </svg>
+              </span>
+              <img src="assets/screens/dubbing.png" alt="配音页截图，选择音色后提交整段台词" width="780" height="1688" fetchpriority="high">
+              <span class="gesture" aria-hidden="true"></span>
+            </span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap features" id="features" aria-label="功能介绍">
+      <button data-detail="dubbing" aria-haspopup="dialog">
+        <svg class="tool" viewBox="0 0 36 36" aria-hidden="true">
+          <path d="M4 16v5m5-10v15m6-22v28m6-23v18m6-14v10m5-7v4"/>
+        </svg>
+        <span class="name">文字配音<svg aria-hidden="true"><use href="#arrow"/></svg></span>
+        <span>选好音色，整段台词一键生成。也可以逐行配音，分条导出。</span>
+      </button>
+      <button data-detail="design" aria-haspopup="dialog">
+        <svg class="tool" viewBox="0 0 36 36" aria-hidden="true">
+          <path d="m4 27 17-17 5 5L9 32zM17 14l5 5M8 4v8m-4-4h8m16 15v8m-4-4h8m-3-24v6m-3-3h6"/>
+        </svg>
+        <span class="name">音色设计<svg aria-hidden="true"><use href="#arrow"/></svg></span>
+        <span>写下你想要的音色和语气，试听满意后，存为专属音色。</span>
+      </button>
+      <button data-detail="clone" aria-haspopup="dialog">
+        <svg class="tool" viewBox="0 0 36 36" aria-hidden="true">
+          <rect x="3.5" y="10.5" width="22" height="22" rx="5"/>
+          <path d="M10.5 5.5a5 5 0 0 1 4-2h13a5 5 0 0 1 5 5v13a5 5 0 0 1-2 4M9 20v4m5.5-8v11m5.5-8v5"/>
+        </svg>
+        <span class="name">声音克隆<svg aria-hidden="true"><use href="#arrow"/></svg></span>
+        <span>用一小段自己的录音作参考，让熟悉的声音读出新台词。</span>
+      </button>
+      <button data-detail="edit" aria-haspopup="dialog">
+        <svg class="tool" viewBox="0 0 36 36" aria-hidden="true">
+          <path d="M6 4v11m0 8v9M18 4v17m0 8v3M30 4v3m0 8v17"/>
+          <circle cx="6" cy="19" r="4"/><circle cx="18" cy="25" r="4"/><circle cx="30" cy="11" r="4"/>
+        </svg>
+        <span class="name">配音风格<svg aria-hidden="true"><use href="#arrow"/></svg></span>
+        <span>让旁白更舒缓，让口播更轻快。调整语气和语速，另存新版本。</span>
+      </button>
+    </section>
+
+    <section class="wrap voices" id="voices">
+      <h2>声音试听</h2>
+      <p class="subtitle">听听即声的三种内置音色</p>
+      <div class="samples">
+        <article id="morning">
+          <div class="scene"></div>
+          <div class="info">
+            <h3>林间清晨</h3><span>女声 1</span>
+            <p>清晨的第一缕阳光，穿过树叶的缝隙。新的一天，从听见自己的声音开始。</p>
+          </div>
+        </article>
+        <article id="ocean">
+          <div class="scene"></div>
+          <div class="info">
+            <h3>海岸灯塔</h3><span>男声 1</span>
+            <p>在海岸线的尽头，有一座灯塔。每天黄昏，它都会为归来的船只点亮灯光。</p>
+          </div>
+        </article>
+        <article id="travel">
+          <div class="scene"></div>
+          <div class="info">
+            <h3>出发看海</h3><span>女声 2</span>
+            <p>带上相机，今天我们出发去看海！</p>
+          </div>
+        </article>
+      </div>
+      <template id="controls">
+        <div class="controls">
+          <button class="toggle"><svg aria-hidden="true"><use href="#play"/></svg></button>
+          <div class="timeline">
+            <div class="wave"></div>
+            <input type="range" min="0" max="100" step=".1" value="0">
+          </div>
+          <time>0:00</time>
+        </div>
+        <span class="feedback" role="status"></span>
+      </template>
+    </section>
+
+    <section class="wrap faq" id="faq">
+      <div>
+        <h2>常见问题</h2>
+        <button data-guide aria-haspopup="dialog">安卓使用指南<svg aria-hidden="true"><use href="#arrow"/></svg></button>
+      </div>
+      <div class="questions">
+        <details>
+          <summary>配音时需要联网吗？</summary>
+          <p>即声在手机上完成语音生成和编辑。首次使用前，把需要的模型文件导入手机。之后即使开启飞行模式，也能继续配音、试听和导出。</p>
+        </details>
+        <details>
+          <summary>我的手机能运行即声吗？</summary>
+          <p>即声支持 Android 9 及以上的 64 位 ARM 手机。配音和编辑模型各约 3 GB，音色设计和克隆模型各约 4.2 GB。可以按需导入。生成时还需要足够的可用运行内存，具体要求见安卓使用指南。</p>
+        </details>
+        <details>
+          <summary>能用自己的声音配音吗？</summary>
+          <p>可以。在「声音克隆」里录音或选择音频，准备合计 1 至 12 秒的清晰人声。自动转录中文原话，校对后输入新台词即可。请使用自己的声音或已获授权的录音。</p>
+        </details>
+        <details>
+          <summary>长文和多条短视频台词怎么处理？</summary>
+          <p>一次整段配音支持最多 1500 字、100 段，生成一条完整音频。多条独立台词可以用「批量配音」，每行一条，一批最多 100 条、合计最多 15000 字，每条单独保存。</p>
+        </details>
+        <details>
+          <summary>录音和作品保存在哪里？</summary>
+          <p>台词、录音和作品都保存在手机本地。打开「作品」可以试听、裁剪和导出音频。换机、卸载或清除应用数据前，请先导出要保留的文件。</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#home"><img src="assets/mark.svg" width="32" height="32" alt="">即声</a>
+    <a href="#home">回到顶部<svg aria-hidden="true" class="up"><use href="#arrow"/></svg></a>
+  </footer>
+
+  <dialog id="guide" aria-labelledby="guide-heading">
+    <button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+    <h2 id="guide-heading">安卓使用指南</h2>
+    <p>适用于 Android 9 及以上的 64 位 ARM 手机。</p>
+    <h3>选择需要的模型</h3>
+    <dl>
+      <div><dt>文字配音</dt><dd>DotTTS MeanFlow · 2.97 GB</dd></div>
+      <div><dt>配音风格</dt><dd>DotTTS Edit · 2.96 GB</dd></div>
+      <div><dt>音色设计与克隆</dt><dd>FireRedTTS3 Instruct · 4.15 GB</dd></div>
+      <div><dt>仅声音克隆</dt><dd>FireRedTTS3 Base · 4.18 GB</dd></div>
+    </dl>
+    <p>中文转录已内置。导入时要为模型副本预留空间。运行 DotTTS 或 FireRedTTS3 时，除系统保留内存外，还分别需要约 4.5 GB 或 5.5 GB 的可用内存。</p>
+    <h3>完成第一段配音</h3>
+    <ol>
+      <li>将 MeanFlow 的 GGUF 文件存到手机。打开即声，在「模型」页选择对应文件并导入。</li>
+      <li>进入「配音」，粘贴台词，选一个内置音色后点「提交任务」。</li>
+      <li>生成完成后打开「作品」，点开音频卡片即可试听和导出。</li>
+    </ol>
+  </dialog>
+  <dialog id="viewer" aria-labelledby="feature-heading">
+    <button class="close" aria-label="关闭"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+    <div class="viewer-layout">
+      <img width="780" height="1688" alt="">
+      <div class="viewer-copy" aria-live="polite">
+        <h2 id="feature-heading"></h2>
+        <p></p>
+        <div class="browse">
+          <button aria-label="上一项"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+          <span></span>
+          <button aria-label="下一项"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>
