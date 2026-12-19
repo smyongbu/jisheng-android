@@ -6,7 +6,6 @@ import com.k2fsa.sherpa.onnx.OnlineRecognizer;
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig;
 import com.k2fsa.sherpa.onnx.OnlineStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 
 /**
@@ -21,7 +20,7 @@ public final class Transcriber {
     private Transcriber() {}
 
     public static String transcribe(Context context, File wav) throws Exception {
-        if (!Models.installed(context,Models.ASR)) throw new IOException("请先导入中文识别模型");
+        if (!Models.installed(context,Models.ASR)) throw new IOException("内置中文识别模型不可用");
         if (Wave.duration(wav) > MAX_SECONDS * 1000L)
             throw new IOException("中文转录最长支持 2 分钟，请先裁剪音频");
         // Wave reads the source in blocks. At 16 kHz this buffer is capped at 7.68 MB.
@@ -33,19 +32,13 @@ public final class Transcriber {
         config.setDecodingMethod("greedy_search");
         config.setEnableEndpoint(false);
         OnlineModelConfig model = config.getModelConfig();
-        model.getZipformer2Ctc().setModel(Models.path(context,Models.ASR).getAbsolutePath());
+        model.getZipformer2Ctc().setModel(Models.ASR_ASSET);
         model.setProvider("cpu");
         model.setNumThreads(2);
         model.setDebug(false);
 
-        File tokens = File.createTempFile("asr-tokens-", ".txt", context.getCacheDir());
-        try {
-            Library.copy(context.getAssets().open("asr/tokens.txt"), new FileOutputStream(tokens), 65536);
-            model.setTokens(tokens.getAbsolutePath());
-            return recognize(new OnlineRecognizer(null, config),samples);
-        } finally {
-            tokens.delete();
-        }
+        model.setTokens("asr/tokens.txt");
+        return recognize(new OnlineRecognizer(context.getAssets(), config),samples);
     }
 
     private static String recognize(OnlineRecognizer recognizer, float[] samples) throws Exception {

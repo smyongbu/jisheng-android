@@ -95,16 +95,23 @@ window.createProductionTools = function createProductionTools(host) {
 
   // Each library is device-local, just like model settings. Drafts keep the actual
   // text so changing a preset can never silently replace a saved script.
-  function presetLibrary(id,container,heading,defaults,limit) {
+  function presetLibrary(id,container,heading,defaults,limit,migrateLegacy) {
     const field=get(id),list=get(container);
     const title=heading+"预设设置";
     const key=(host.settingsPrefix || "")+"voice.presets."+id;
     let rows=defaults;
     try {
-      const saved=JSON.parse(localStorage.getItem(key));
+      const stored=JSON.parse(localStorage.getItem(key));
+      const saved=migrateLegacy && stored?.defaultsVersion===1 ? stored.rows : stored;
       if (Array.isArray(saved) && saved.every(r=>Array.isArray(r) &&
           (r.length===2 || r.length===3 && r[2]===true) &&
-          r.slice(0,2).every(v=>typeof v==="string" && v.trim()) && r[1].length<=field.maxLength)) rows=saved;
+          r.slice(0,2).every(v=>typeof v==="string" && v.trim()) && r[1].length<=field.maxLength)) {
+        rows=saved;
+        if (migrateLegacy && Array.isArray(stored)) {
+          rows=migrateLegacy(saved);
+          localStorage.setItem(key,JSON.stringify({defaultsVersion:1,rows}));
+        }
+      }
     } catch { /* Use the defaults if the stored list is unavailable. */ }
     function highlight() {
       const visible=rows.filter(row=>!row[2]);
@@ -131,7 +138,7 @@ window.createProductionTools = function createProductionTools(host) {
       highlight();
     }
     function store(next) {
-      try { localStorage.setItem(key,JSON.stringify(next)); }
+      try { localStorage.setItem(key,JSON.stringify(migrateLegacy ? {defaultsVersion:1,rows:next} : next)); }
       catch { throw new Error("预设保存失败，请检查本机存储空间"); }
       rows=next;
       draw();

@@ -57,6 +57,25 @@ button:focus-visible, .annotation-link:focus-visible { outline: 3px solid rgba(4
 .model-preview button { flex: 1; }
 .model-preview small { font-size: 13px; opacity: .78; }
 #previewSettings { margin: 22px 0 28px; }
+@media (min-width: 821px) {
+  /* The desktop controls provide the noisy sample without adding a row to the phone. */
+  #phoneFrame .demo-recording { display: none; }
+}
+.simulation-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.simulation-heading button {
+  flex: none; padding: 0 10px; min-height: 36px; border: 1px solid #a597da;
+  border-radius: 10px; font-size: 14px; color: #5844a4; background: #f3efff; cursor: pointer;
+}
+.simulation-heading button::before { content: "▶"; margin-right: 6px; font-size: 11px; }
+.simulation-heading button.playing::before { content: "Ⅱ"; font-weight: bold; }
+.recording-preview .size-switch { display: grid; grid-template-columns: 1fr 1fr; margin-top: 6px; }
+.recording-preview .size-switch button { padding: 0 6px; }
+.preview-guide > p { font-size: 14px; margin: 0; }
+@media (min-width: 821px) {
+  .preview-guide { padding-block: 26px; }
+  .preview-guide .model-preview { margin-top: 16px; }
+  .preview-guide #previewSettings { margin-block: 16px; }
+}
 #previewSettings summary { cursor: pointer; width: fit-content; padding: 10px 14px; border: 1px solid #8591a2; border-radius: 12px; }
 #previewSettings[open] summary { margin-bottom: 16px; }
 #testHeading { font-size: 18px; margin-bottom: 12px; }

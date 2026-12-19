@@ -117,15 +117,18 @@
             <button id="edit-clone" type="button" class="voice-link title-tool">组合录音</button>
             <button id="clear-clone" hidden type="button" class="voice-link voice-delete">移除</button>
           </div>
-          <div class="recording-source">
-            <p id="clone-label" class="take-title"></p>
-            <div id="clone-player"></div>
-            <div class="voice-options clone-sources">
-              <button type="button" id="import-clone">导入音频</button>
-              <button type="button" id="record-clone">录音</button>
-              <button type="button" id="choose-clone">从作品选</button>
-              <button type="button" id="saved-clone" hidden>我的音色</button>
+          <div class="audio-source recording-source">
+            <div id="clone-original" class="audio-original" hidden>
+              <div class="audio-source-heading">
+                <div id="clone-label" class="take-title"></div>
+                <button id="denoise-clone" class="denoise-switch" type="button" role="switch" aria-checked="false" hidden>降噪<span aria-hidden="true"></span></button>
+              </div>
+              <div id="clone-player"></div>
             </div>
+            <div class="audio-sources clone-sources" role="group" aria-label="选择参考录音">
+              <button type="button" id="saved-clone" aria-haspopup="dialog" aria-controls="voice-dialog" hidden>我的音色</button>
+            </div>
+            <button type="button" id="demo-clone-recording" class="voice-link demo-recording" hidden>用带底噪的示例录音</button>
           </div>
         </section>
         <section class="form-section">
@@ -152,17 +155,19 @@
             <button id="trim-edit" class="voice-link title-tool" type="button" hidden>裁剪</button>
             <button id="clear-edit" class="voice-link voice-delete" type="button" hidden>移除</button>
           </div>
-          <div class="edit-source">
-            <div id="edit-original" hidden>
-              <div id="edit-name" class="take-title"></div>
+          <div class="audio-source edit-source">
+            <div id="edit-original" class="audio-original" hidden>
+              <div class="audio-source-heading">
+                <div id="edit-name" class="take-title"></div>
+                <button id="denoise-edit" class="denoise-switch" type="button" role="switch" aria-checked="false" hidden>降噪<span aria-hidden="true"></span></button>
+              </div>
               <div id="edit-pending" hidden></div>
               <div id="edit-player"></div>
             </div>
-            <div class="edit-sources">
-              <button type="button" id="choose-edit" class="with-icon">从作品选</button>
-              <button type="button" id="choose-queued-edit" class="with-icon" aria-haspopup="dialog" hidden>从任务选</button>
-              <button type="button" id="import-edit" class="with-icon">导入音频</button>
+            <div class="audio-sources edit-sources" role="group" aria-label="选择原音频">
+              <button type="button" id="choose-queued-edit" aria-haspopup="dialog" aria-controls="voice-dialog" hidden>从任务选</button>
             </div>
+            <button type="button" id="demo-edit-recording" class="voice-link demo-recording" hidden>用带底噪的示例录音</button>
           </div>
         </section>
         <section class="form-section">
@@ -186,8 +191,8 @@
           <textarea id="edit-prompt" rows="1" aria-label="语气提示词" maxlength="80" placeholder="自定义语气，例如温柔、舒缓"></textarea>
           <div class="edit-rate">
             <label for="edit-speed">语速</label>
-            <input id="edit-speed" type="range" min="80" max="130" value="100">
-            <label class="edit-speed-number"><input type="number" inputmode="numeric" aria-label="语速百分比" id="edit-percent" value="100" min="80" max="130" required>%</label>
+            <input id="edit-speed" type="range" min="80" max="145" value="100">
+            <label class="edit-speed-number"><input type="number" inputmode="numeric" aria-label="语速百分比" id="edit-percent" value="100" min="80" max="145" required>%</label>
           </div>
         </section>
       </main>

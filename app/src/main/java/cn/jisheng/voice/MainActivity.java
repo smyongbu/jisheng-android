@@ -33,6 +33,8 @@ public final class MainActivity extends Activity {
     private static final int RECORD_PERMISSION = 42;
     private static final long MAX_WAVE = 100_000_000L;
     private static final ExecutorService files = Executors.newSingleThreadExecutor();
+    private static final ExecutorService recognition = Executors.newSingleThreadExecutor();
+    private static volatile String recognitionSource;
     private static volatile boolean fileBusy;
     private WebView web;
     private WebMessagePort port;
@@ -49,6 +51,8 @@ public final class MainActivity extends Activity {
     private boolean resumed;
     private boolean keyboardVisible;
     private VoiceRecorder recorder;
+    private record DenoisePreview(String id, File file, String text) {}
+    private volatile DenoisePreview denoisePreview;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -138,7 +142,9 @@ public final class MainActivity extends Activity {
                         }
                     }
                     if (path.matches("/audio/[A-Za-z0-9_-]{1,100}\\.wav")) {
-                        File sound = take(path.substring(7,path.length()-4));
+                        String id = path.substring(7,path.length()-4);
+                        DenoisePreview sample = denoisePreview;
+                        File sound = sample!=null && sample.id().equals(id) ? sample.file() : take(id);
                         return waveResponse(sound.length(), range, ()->new FileInputStream(sound));
                     }
             }
@@ -245,6 +251,7 @@ public final class MainActivity extends Activity {
                 throw new IOException("请求大小超出限制");
             switch(action) {
                 case "start": reply(id,start(data),null); break;
+                case "transcribe": transcribe(id,data.getString("id")); break;
                 case "job": reply(id,queue.status(data.getString("id")),null); break;
                 case "queue": reply(id,queue.snapshot(),null); break;
                 case "reorderQueue":
@@ -261,7 +268,9 @@ public final class MainActivity extends Activity {
                     importScanned(id,data);
                     break;
                 case "pick": pick(id,data); break;
-                case "recordStart": startRecording(id,data.optInt("maxMillis",60_000)); break;
+                case "recordStart":
+                    startRecording(id,data.optInt("maxMillis",60_000));
+                    break;
                 case "recordStop": stopRecording(id,data.optBoolean("cancel"),data.optBoolean("atLimit")); break;
                 case "copy":
                     getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("台词",data.getString("text")));
@@ -272,8 +281,13 @@ public final class MainActivity extends Activity {
                     final JSONObject payload = data;
                     final JSONObject queueState = "state".equals(action) ? queue.snapshot() : null;
                     if ("trim".equals(action) || "joinReference".equals(action) ||
+                            "denoisePreview".equals(action) || "denoiseSave".equals(action) ||
                             "delete".equals(action) || "removeModel".equals(action)) {
-                        ensureIdle();
+                        if ("removeModel".equals(action)) ensureIdle();
+                        else ensureInputAvailable();
+                        if ("delete".equals(action) && (queue.usesAudio(payload.getString("id")) ||
+                                payload.getString("id").equals(recognitionSource)))
+                            throw new IOException("当前任务或排队任务正在使用这段音频，不能删除");
                         if ("removeModel".equals(action) && payload.getInt("index")==0) {
                             queue.clearModel();
                             stopService(new Intent(this, QueueService.class));
@@ -324,7 +338,8 @@ public final class MainActivity extends Activity {
                         .put("speakers",new JSONArray(Arrays.asList(Script.VOICES)))
                         .put("voiceLibrary",Library.read(voiceFile()))
                         .put("rhythmLibrary",Library.read(rhythmFile()))
-                        .put("draft",Library.read(draftFile())).put("engine",Models.installed(this,Models.ASR));
+                        .put("draft",Library.read(draftFile())).put("engine",Models.installed(this,Models.ASR))
+                        .put("parallelTranscription",true);
             case "voiceLibrary":
                 Library.save(voiceFile(),validateVoices(data));
                 return new JSONObject();
@@ -356,6 +371,43 @@ public final class MainActivity extends Activity {
                     return new JSONObject().put("id",trimmed.getString("id"));
                 } finally { Files.deleteIfExists(clip.toPath()); }
             case "joinReference": return joinReference(data.getJSONArray("ids"));
+            case "denoisePreview": {
+                String sourceId = data.getString("id");
+                File original = take(sourceId);
+                File sample = File.createTempFile("denoise-",".wav",getCacheDir());
+                try {
+                    long duration = VoiceDenoise.process(original,sample);
+                    String text = Library.read(Library.file(this,sourceId,".json")).optString("text");
+                    DenoisePreview previous = denoisePreview;
+                    String token = "denoise-" + UUID.randomUUID();
+                    denoisePreview = new DenoisePreview(token,sample,text);
+                    if (previous!=null) previous.file().delete();
+                    return new JSONObject().put("id",token).put("duration",duration);
+                } finally {
+                    if (denoisePreview==null || !sample.equals(denoisePreview.file())) Files.deleteIfExists(sample.toPath());
+                }
+            }
+            case "denoiseSave":
+            case "denoiseDiscard": {
+                DenoisePreview sample = denoisePreview;
+                if (sample==null || !sample.id().equals(data.getString("id"))) {
+                    if ("denoiseDiscard".equals(action)) return new JSONObject();
+                    throw new IOException("降噪试听已失效，请重新处理");
+                }
+                JSONObject result = new JSONObject();
+                if ("denoiseSave".equals(action)) {
+                    JSONObject meta = new JSONObject().put("name","降噪录音").put("text",sample.text());
+                    File copy = File.createTempFile("denoise-save-",".wav",getCacheDir());
+                    try {
+                        Files.copy(sample.file().toPath(),copy.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                        Library.commit(this,copy,meta);
+                    } finally { Files.deleteIfExists(copy.toPath()); }
+                    result.put("id",meta.getString("id"));
+                }
+                denoisePreview = null;
+                Files.deleteIfExists(sample.file().toPath());
+                return result;
+            }
             case "delete":
                 String id = data.getString("id");
                 JSONArray saved = Library.read(voiceFile()).optJSONArray("dots");
@@ -368,6 +420,7 @@ public final class MainActivity extends Activity {
             case "removeModel":
                 int index = data.getInt("index");
                 if(index < 0 || index >= Models.FILES.length) throw new IOException("无效模型");
+                if (index == Models.ASR) throw new IOException("中文识别模型已内置");
                 Files.delete(Models.path(this,index).toPath());
                 return new JSONObject();
             default: throw new IOException("不支持此操作");
@@ -468,17 +521,20 @@ public final class MainActivity extends Activity {
                 String name = limit(row.getString("name"),20).trim();
                 if (name.codePoints().allMatch(c->Character.isWhitespace(c) || Character.isSpaceChar(c)))
                     throw new IOException("节奏名称不能为空");
-                item.put("name",name).put("speed",rhythmNumber(row.opt("speed"),80,130))
+                item.put("name",name).put("speed",rhythmNumber(row.opt("speed"),80,145))
                         .put("style",limit(row.optString("style"),80));
             }
             result.put(item);
         }
-        return new JSONObject().put("rows",result);
+        JSONObject library = new JSONObject().put("rows",result);
+        if (data.has("defaultsVersion"))
+            library.put("defaultsVersion",rhythmNumber(data.opt("defaultsVersion"),0,Integer.MAX_VALUE));
+        return library;
     }
     static JSONObject normalize(JSONObject data) throws Exception {
         return new JSONObject().put("text",limit(data.optString("text"),1500))
                 .put("voice",bounded(data.optInt("voice",0),0,Script.VOICES.length-1))
-                .put("speed",bounded(data.optInt("speed",100),80,130))
+                .put("speed",bounded(data.optInt("speed",100),80,145))
                 .put("pause",0)
                 .put("useStyle",data.optBoolean("useStyle",true))
                 .put("preset",data.has("preset") ? rhythmNumber(data.opt("preset"),-1,Integer.MAX_VALUE) : 0)
@@ -499,7 +555,7 @@ public final class MainActivity extends Activity {
         if (!job.isEmpty() && !job.matches("[A-Za-z0-9_-]+")) throw new IOException("原任务编号无效");
         String text=render && !job.isEmpty() ? "" : limit(data.optString("text"),1500);
         String style=limit(data.optString("style"),80);
-        int speed=data.has("speed") ? rhythmNumber(data.opt("speed"),80,130) : 100;
+        int speed=data.has("speed") ? rhythmNumber(data.opt("speed"),80,145) : 100;
         int preset=data.has("preset") ? rhythmNumber(data.opt("preset"),-1,Integer.MAX_VALUE) : -1;
         if (render) {
             if (source.isEmpty() && job.isEmpty()) throw new IOException("请选择要编辑的音频");
@@ -566,12 +622,34 @@ public final class MainActivity extends Activity {
 
     private void ensureIdle() throws IOException {
         ensureInputAvailable();
-        if (!queue.empty()) throw new IOException("请等当前任务完成");
+        if (!queue.empty()) throw new IOException("队列运行中，暂时无法更换或移除模型");
     }
 
     private void ensureInputAvailable() throws IOException {
         if (recorder!=null || permissionRequest!=0) throw new IOException("请先结束录音");
-        if (fileBusy || pickerKind != null) throw new IOException("请等当前任务完成");
+        if (fileBusy || pickerKind != null) throw new IOException("正在处理文件，请稍后再试");
+    }
+
+    private void transcribe(int request, String sourceId) throws Exception {
+        ensureInputAvailable();
+        if (recognitionSource != null || "asr".equals(queue.snapshot().optString("jobKind")))
+            throw new IOException("正在转录原话");
+        File source = take(sourceId);
+        recognitionSource = sourceId;
+        var context = getApplicationContext();
+        recognition.execute(() -> {
+            JSONObject result = null;
+            Exception failure = null;
+            try {
+                Models.check(context, -1);
+                result = new JSONObject().put("text", Transcriber.transcribe(context, source));
+            } catch (Exception e) {
+                failure = e;
+            } finally {
+                recognitionSource = null;
+            }
+            reply(request, result, failure);
+        });
     }
 
     private JSONObject start(JSONObject request) throws Exception {
@@ -583,9 +661,10 @@ public final class MainActivity extends Activity {
             if (!Models.installed(this,0)) throw new IOException("请先导入 DotTTS MeanFlow");
             meta = new JSONObject();
         } else if ("asr".equals(kind)) {
+            if (recognitionSource != null) throw new IOException("正在转录原话");
             String id = input.getString("id");
             take(id);
-            if (!Models.installed(this,Models.ASR)) throw new IOException("请先导入中文识别模型");
+            if (!Models.installed(this,Models.ASR)) throw new IOException("内置中文识别模型不可用");
             meta = new JSONObject().put("id",id);
         } else if ("edit".equals(kind)) {
             meta=editRequest(input);
@@ -715,6 +794,7 @@ public final class MainActivity extends Activity {
 
     private void pick(int id, JSONObject data) throws Exception {
         String kind = data.getString("kind");
+        if ("asr".equals(kind)) throw new IOException("中文识别模型已内置");
         if (modelIndex(kind) >= 0) ensureIdle();
         else ensureInputAvailable();
         boolean folder = modelIndex(kind)>=0 && data.optBoolean("folder");
@@ -885,6 +965,11 @@ public final class MainActivity extends Activity {
         if (recorder!=null) { recorder.stop(); recorder=null; }
         if (port != null) { port.close(); port = null; }
         web.destroy();
+        files.execute(()->{
+            DenoisePreview sample = denoisePreview;
+            denoisePreview = null;
+            if (sample!=null) sample.file().delete();
+        });
         super.onDestroy();
     }
 }

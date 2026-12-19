@@ -24,8 +24,22 @@
           <button type="button" data-source="local">本机数据</button>
           <button type="button" data-source="demo">模拟数据</button>
         </div>
-        <small id="sourceHint">切换数据保留当前页面，两套作品独立保存。</small>
+        <small id="sourceHint">录音使用内置样音，保存在当前作品库。</small>
       </div>
+      <section class="model-preview recording-preview" aria-label="模拟操作">
+        <div class="simulation-heading">
+          <span>模拟操作 · <span id="simulationTarget">声音克隆</span></span>
+          <button type="button" id="playSimulation">自动演示</button>
+        </div>
+        <div class="size-switch">
+          <button type="button" data-scene="recording">录音中</button>
+          <button type="button" data-scene="recorded">录音完成</button>
+          <button type="button" data-scene="denoise">降噪试听</button>
+          <button type="button" data-scene="empty">清空录音</button>
+          <button type="button" data-scene="import">导入音频</button>
+        </div>
+        <small id="simulationHint" role="status">自动切换到模拟数据，使用内置样音。</small>
+      </section>
       <div class="model-preview" role="group" aria-labelledby="modelPreviewLabel">
         <span id="modelPreviewLabel">模型状态</span>
         <div class="size-switch">
@@ -57,6 +71,7 @@
   <script src="/shell/preview.js"></script>
 <script src="/shell/ratio-tooltips.js"></script><script src="/ui/phone-dialog.js"></script><script src="/shell/preview-panel.js"></script>
 <script defer src="/shell/demo-documents.js"></script>
+<script defer src="/shell/demo-recording.js"></script>
 <script defer src="/ui/voice-input.js"></script>
 <script defer src="/ui/reference.js"></script>
 <script defer src="/ui/production.js"></script>

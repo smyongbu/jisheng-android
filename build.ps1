@@ -40,13 +40,23 @@ try {
     $bundle=[IO.Compression.ZipFile]::OpenRead((Get-Item $apk).FullName)
     try {
         $bad=$bundle.Entries | Where-Object {
-            $_.Length -gt 8000000000L -or $_.FullName -match '\.(onnx|onnx\.data|gguf|pt|pth|safetensors|tflite|ort|bin)$'
+            $_.Length -gt 8000000000L -or ($_.FullName -ne 'assets/asr/model.int8.onnx' -and $_.FullName -match '\.(onnx|onnx\.data|gguf|pt|pth|safetensors|tflite|ort|bin)$')
         }
         if($bad){throw "发现模型权重或超限文件 $($bad.FullName -join ', ')"}
         foreach ($sample in @('transcript.txt') + (0..11 | ForEach-Object { "$_.wav" })) {
             if (!$bundle.GetEntry("assets/speakers/$sample")) {throw "缺少内置音色样本 $sample"}
         }
-        if (!$bundle.GetEntry('assets/asr/tokens.txt')) {throw '缺少中文识别词表'}
+        $asr=$bundle.GetEntry('assets/asr/model.int8.onnx')
+        if (!$asr -or $asr.Length -ne 26342340) {throw '缺少内置中文识别模型或文件大小不符'}
+        $modelStream=$asr.Open()
+        try {
+            if ((Get-FileHash -InputStream $modelStream).Hash -ne '68c9c943840f7d9cf3e8a4970ba50f404feb5277f611fa82b7e72267786fa84a') {
+                throw '内置中文识别模型 SHA-256 不符'
+            }
+        } finally { $modelStream.Dispose() }
+        foreach ($file in 'tokens.txt','LICENSE.txt','NOTICE.txt') {
+            if (!$bundle.GetEntry("assets/asr/$file")) {throw "缺少中文识别资源 $file"}
+        }
         foreach ($file in 'index.html','app.js','production.js','reference.js','voice-input.js','app.css','phone-dialog.js','phone-dialog.css','ui.ttf') {
             $source=(Get-FileHash "app/src/main/assets/web/$file").Hash
             $stream=$bundle.GetEntry("assets/web/$file").Open()

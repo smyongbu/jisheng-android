@@ -42,21 +42,25 @@
     }
     document.title = demo ? '模拟数据 · 即声' : original.title;
     clock.textContent = demo ? '模拟数据' : original.time;
-    hint.textContent = demo ? '声音编辑播放原音频，其他生成使用内置样音。不会运行模型。' : original.hint;
-    note.textContent = demo ? '模拟作品和导入的音频临时保存，重启服务后重置。切回本机数据即可使用真实模型。' : original.note;
+    hint.textContent = demo ? '声音编辑播放原音频，其他功能使用样音。' : original.hint;
+    note.textContent = demo ? '模拟作品独立保存，重启服务后重置。' : original.note;
   }
   // Keep old bookmarks working without exposing a second page.
   const legacyDemo = location.pathname === '/demo/';
   if (legacyDemo) history.replaceState(null, '', '/' + location.search + location.hash);
   displaySource(legacyDemo ? 'demo' : 'local');
+  async function changeSource(source) {
+    if (source === frame.dataset.previewSource) return;
+    if (!window.switchPreviewSource) throw new Error('正在准备预览，请稍后再试');
+    await window.switchPreviewSource(source);
+    displaySource(source);
+  }
   for (const button of sourceButtons) {
     button.onclick = async () => {
-      const source = button.dataset.source;
-      if (source === frame.dataset.previewSource || !window.switchPreviewSource) return;
       guide.inert = true;
       try {
-        await window.switchPreviewSource(source);
-        displaySource(source);
+        await changeSource(button.dataset.source);
+        stopTour();
       } catch (error) {
         hint.textContent = error.message;
       } finally {
@@ -64,6 +68,118 @@
       }
     };
   }
+
+  const simulation = guide.querySelector('.recording-preview');
+  const simulationHint = document.getElementById('simulationHint');
+  const targetLabel = document.getElementById('simulationTarget');
+  const play = document.getElementById('playSimulation');
+  const scenes = simulation.querySelectorAll('[data-scene]');
+  const phone = document.getElementById('phoneApp');
+  const editPage = document.getElementById('edit-page');
+  const defaultHint = simulationHint.textContent;
+  let tour = null;
+
+  function targetPage() {
+    return editPage.hidden ? 'clone' : 'edit';
+  }
+  function refreshSimulation() {
+    const target = targetPage();
+    targetLabel.textContent = target === 'clone' ? '声音克隆' : '声音编辑';
+    const demo = frame.dataset.previewSource === 'demo';
+    const dialog = phone.querySelector('dialog[open]');
+    const denoise = document.getElementById('denoise-' + target);
+    let current = '';
+    if (demo && !document.getElementById(target + '-page').hidden) {
+      if (dialog?.querySelector('.ref-recorder')) current = 'recording';
+      else if (!dialog) current = denoise.hidden ? 'empty' : denoise.getAttribute('aria-checked') === 'true' ? 'denoise' : 'recorded';
+    }
+    for (const button of scenes) {
+      const active = button.dataset.scene === current;
+      button.classList.toggle('is-active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    play.textContent = !tour ? '自动演示' : tour.paused ? '继续演示' : '暂停演示';
+    play.classList.toggle('playing', !!tour && !tour.paused);
+  }
+  const observer = new MutationObserver(refreshSimulation);
+  for (const id of ['clone-page','edit-page','denoise-clone','denoise-edit','voice-dialog']) {
+    observer.observe(document.getElementById(id), {attributes:true, attributeFilter:['hidden','open','aria-checked']});
+  }
+  observer.observe(document.getElementById('dialog-body'), {childList:true});
+  refreshSimulation();
+
+  function stopTour() {
+    if (tour) clearInterval(tour.timer);
+    tour = null;
+    simulationHint.textContent = frame.dataset.previewSource === 'demo'
+      ? '可点选状态停留观察，或在手机内继续操作。' : defaultHint;
+    refreshSimulation();
+  }
+  // Manual input takes over from the timed walk-through.
+  phone.addEventListener('click', event => {
+    if (event.target.closest('button, input, textarea') || event.target.matches('.phone-dialog-layer')) stopTour();
+  }, true);
+  phone.addEventListener('input', () => { if (tour) stopTour(); }, true);
+  phone.addEventListener('keydown', event => { if (event.key === 'Escape') stopTour(); }, true);
+  guide.addEventListener('click', event => {
+    if (event.target.closest('[data-preview-action],[data-source]')) stopTour();
+  }, true);
+
+  async function showScene(scene, run = null) {
+    guide.inert = true;
+    try {
+      await changeSource('demo');
+      if (run && scene === 'recording') run.duration = await window.JishengDemoRecording.durationMs();
+      if (run && run !== tour) return;
+      if (!window.showRecordingPreview) throw new Error('正在准备预览，请稍后再试');
+      await window.showRecordingPreview(targetPage(), scene, draw => {
+        if (run) run.draw = draw;
+        draw(run ? 0 : 4);
+      });
+      if (run && run !== tour) return;
+      if (scene === 'recording' && !run) simulationHint.textContent = '停在第 4 秒，可直接停止或取消录音。';
+      else if (scene === 'import') simulationHint.textContent = '可在手机预览中继续更换音频。';
+      else if (scene === 'denoise') simulationHint.textContent = '在音频卡片上播放，切换降噪开关听原声和降噪版。';
+      else simulationHint.textContent = '使用内置样音，可点选状态停留观察。';
+    } catch (error) {
+      stopTour();
+      simulationHint.textContent = error.message;
+    } finally {
+      guide.inert = false;
+      refreshSimulation();
+    }
+  }
+  for (const button of scenes) {
+    button.onclick = () => {
+      stopTour();
+      showScene(button.dataset.scene);
+    };
+  }
+  play.onclick = async () => {
+    if (tour) {
+      tour.paused = !tour.paused;
+      refreshSimulation();
+      return;
+    }
+    const run = {paused:false, elapsed:0, recorded:false, timer:null};
+    tour = run;
+    await showScene('recording', run);
+    if (tour !== run) return;
+    if (!run.draw) return stopTour();
+    run.timer = setInterval(async () => {
+      if (run.paused || document.hidden || guide.inert) return;
+      run.elapsed += 100;
+      if (run.elapsed < run.duration) {
+        run.draw(run.elapsed / 1000);
+      } else if (!run.recorded) {
+        run.recorded = true;
+        await showScene('recorded', run);
+      } else if (run.elapsed >= run.duration + 3000) {
+        stopTour();
+        await showScene('denoise');
+      }
+    }, 100);
+  };
   const modelButtons = guide.querySelectorAll('[data-model-state]');
   const modelHint = document.getElementById('modelPreviewHint');
   const defaultModelHint = modelHint.textContent;

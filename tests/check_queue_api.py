@@ -67,6 +67,43 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(rendered, accepted)
         self.assertEqual([i["id"] for i in recent], list(reversed(accepted[-20:])))
 
+    def test_transcription_has_its_own_worker_and_protects_the_source(self):
+        workspace = self.workspace(DemoWorkspace)
+        source = self.post("state")["takes"][0]["id"]
+        workspace.simulated = False
+        started, release = threading.Event(), threading.Event()
+
+        def recognize(action, path):
+            self.assertEqual(action, "asr")
+            self.assertEqual(path, workspace.take(source))
+            started.set()
+            if not release.wait(5):
+                raise TimeoutError("测试未释放转录")
+            return {"text":"识别成功"}
+
+        rendering = threading.Event()
+        with patch("dev_preview.dots_ready", return_value=True), \
+                patch.object(workspace, "run_job", side_effect=lambda job, *_: (
+                    rendering.wait(5), job.update(state="ok"))), \
+                patch.object(workspace, "edit_audio", side_effect=recognize), \
+                ThreadPoolExecutor(max_workers=1) as pool:
+            active = self.start("tts", text="配音继续生成")
+            future = pool.submit(self.post,"transcribe",id=source)
+            try:
+                self.assertTrue(started.wait(2))
+                self.assertEqual(self.post("queue")["job"], active)
+                waiting = self.start("tts", text="转录期间也可排队")
+                self.assertEqual([row["id"] for row in self.post("queue")["queue"]],[active,waiting])
+                with self.assertRaisesRegex(ValueError,"正在转录"):
+                    self.post("delete",id=source)
+                with self.assertRaisesRegex(ValueError,"正在转录"):
+                    self.post("transcribe",id=source)
+            finally:
+                release.set()
+                rendering.set()
+            self.assertEqual(future.result(2),{"text":"识别成功"})
+            self.finished()
+
     def test_reorder_only_waiting_jobs_in_dependency_order(self):
         workspace = self.workspace(DemoWorkspace)
         workspace.PROCESS_SECONDS = .01
@@ -142,6 +179,28 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(len(result["queue"]), 10)
         self.assertEqual(result["queue"][0]["id"], result["id"])
         self.assertEqual([item["state"] for item in self.finished()["recent"]], ["ok"]*10)
+
+    def test_rendering_protects_inputs_but_allows_new_copies(self):
+        workspace = self.workspace(DemoWorkspace)
+        workspace.PROCESS_SECONDS = .01
+        original = self.post("state")["takes"][0]["id"]
+        with workspace.lock:
+            self.start("tts", text="配音中")
+            clone = self.start("clone", text="下一句", transcript="原话", refId=original)
+            # Exercise the actual dispatch/commit path without requiring external audio tools.
+            with patch("dev_preview.denoise_audio", side_effect=shutil.copyfile):
+                preview = self.post("denoisePreview", id=original)
+                copy = self.post("denoiseSave", id=preview["id"])["id"]
+            self.assertNotEqual(copy, original)
+            edit = self.start("edit", sourceId=copy, speed=93, text="原话")
+            for key in (original, copy):
+                with self.assertRaisesRegex(ValueError, "正在使用"):
+                    self.post("delete", id=key)
+            self.post("cancel", id=edit, waiting=True)
+            self.post("delete", id=copy)
+            self.assertEqual(self.post("queue")["queue"][-1]["id"], clone)
+        self.finished()
+        self.post("delete", id=original)
 
     def test_remove_and_cancel(self):
         workspace = self.workspace(DemoWorkspace)

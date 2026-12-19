@@ -1,25 +1,10 @@
-// The development page and its same-origin audio worklet share this file.
+// File import helpers for the phone preview.
 (() => {
   "use strict";
   const rate = 24000;
-  if (typeof AudioWorkletProcessor !== "undefined") {
-    class VoiceCapture extends AudioWorkletProcessor {
-      process(inputs) {
-        const samples = inputs[0]?.[0];
-        if (samples) this.port.postMessage(samples);
-        // Leave the output silent. The microphone must not play through the speakers.
-        return true;
-      }
-    }
-    registerProcessor("voice-capture", VoiceCapture);
-    return;
-  }
-
-  const moduleUrl = document.currentScript?.src || "/ui/voice-input.js";
-  let recording = null;
 
   function wavFile(name, channels, frames) {
-    if (!frames) throw new Error("没有收到音频，请检查麦克风或音频文件");
+    if (!frames) throw new Error("音频文件为空");
     const buffer = new ArrayBuffer(44 + frames * 2);
     const view = new DataView(buffer);
     const tag = (offset, text) => {
@@ -44,63 +29,6 @@
       view.setInt16(44 + 2 * i, Math.min(32767, Math.max(-32768, pcm)), true);
     }
     return new File([buffer], name, {type:"audio/wav"});
-  }
-
-  function release(session) {
-    if (recording === session) recording = null;
-    session.stream?.getTracks().forEach(track => track.stop());
-    session.node?.port.close();
-    session.node?.disconnect();
-    if (session.context.state !== "closed") session.context.close().catch(() => {});
-  }
-
-  async function start(maxSeconds) {
-    if (recording) throw new Error("正在录音，请先停止");
-    if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) {
-      throw new Error("当前浏览器不支持录音，请用本机浏览器打开开发页，或上传音频");
-    }
-    const session = {context:new AudioContext({sampleRate:rate}), audio:new Float32Array(maxSeconds * rate), frames:0};
-    recording = session;
-    try {
-      const context = session.context;
-      await context.audioWorklet.addModule(moduleUrl);
-      if (recording !== session) throw new Error();
-      session.stream = await navigator.mediaDevices.getUserMedia({
-        audio:{channelCount:1, autoGainControl:false, echoCancellation:false, noiseSuppression:false}
-      });
-      if (recording !== session) throw new Error();
-      const node = new AudioWorkletNode(context, "voice-capture", {channelCount:1, channelCountMode:"explicit"});
-      session.node = node;
-      node.port.onmessage = event => {
-        const count = Math.min(event.data.length, session.audio.length - session.frames);
-        if (count > 0) {
-          session.audio.set(event.data.subarray(0, count), session.frames);
-          session.frames += count;
-        }
-      };
-      context.createMediaStreamSource(session.stream).connect(node).connect(context.destination);
-      await context.resume();
-      if (recording !== session) throw new Error();
-    } catch (error) {
-      const cancelled = recording !== session;
-      release(session);
-      if (cancelled) throw new Error("录音已取消");
-      if (error.name === "NotAllowedError") throw new Error("请允许浏览器使用麦克风，再开始录音");
-      if (error.name === "NotFoundError") throw new Error("未找到麦克风，请连接设备后重试");
-      throw new Error("无法启动录音，请检查麦克风是否可用，或上传音频");
-    }
-  }
-
-  async function stop(cancel = false) {
-    const session = recording;
-    if (session) release(session);
-    if (cancel) return null;
-    if (!session) throw new Error("请先开始录音");
-    if (!session.audio.subarray(0,session.frames).some(sample => Math.abs(sample) >= 1/32768)) {
-      throw new Error("没有录到声音，请检查麦克风后重试");
-    }
-    return wavFile("录音 " + new Date().toTimeString().slice(0, 8).replaceAll(":", "-") + ".wav",
-                   [session.audio], session.frames);
   }
 
   // Only inspect the header. The upload handler checks the complete data chunk.
@@ -162,5 +90,5 @@
     return text;
   }
 
-  window.VoiceInput = {start, stop, wave, transcript};
+  window.VoiceInput = {wave, transcript};
 })();

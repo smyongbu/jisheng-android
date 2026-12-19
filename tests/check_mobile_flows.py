@@ -2,6 +2,7 @@
 
 The preview uses a temporary workspace, a free loopback port and generated PCM.
 """
+import base64
 import io
 import os
 import struct
@@ -9,7 +10,6 @@ import sys
 import tempfile
 import threading
 import wave
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,11 +17,33 @@ from playwright.sync_api import expect, sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from check_reference_api import recording
-from dev_preview import Preview, Workspace, UI
+from dev_preview import Preview, PreviewServer, Workspace, UI
 
 
 def tap(parent, name):
     parent.get_by_role("button", name=name, exact=True).click()
+
+
+def pick_audio(page, target, filename, content):
+    """Put a fixture in the simulated Downloads folder and select it in the phone."""
+    page.evaluate("""async ([name, data]) => {
+        await JishengDemoDocuments.entries([]);
+        const open = indexedDB.open("即声配音模拟文件", 1);
+        await new Promise((resolve, reject) => {
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+                const db = open.result;
+                const tx = db.transaction("files", "readwrite");
+                const blob = new Blob([Uint8Array.from(atob(data), ch => ch.charCodeAt(0))], {type:"audio/wav"});
+                tx.objectStore("files").put(blob, ["下载", name]);
+                tx.oncomplete = () => { db.close(); resolve(); };
+                tx.onabort = () => reject(tx.error);
+            };
+        });
+    }""", [filename, base64.b64encode(content).decode()])
+    page.locator("#import-"+target).click()
+    picker = page.locator("#phoneApp").get_by_role("dialog", name="文件", exact=True)
+    picker.get_by_role("button", name=filename, exact=True).click()
 
 
 def check_width(root, *selectors):
@@ -181,7 +203,15 @@ def check(page):
     root = phone(page)
     dialog = root.locator("#voice-dialog")
     root.locator('[data-page="design"]').click()
+    descriptions = root.locator("#design-presets")
+    expect(descriptions.get_by_role("button")).to_have_text([
+        "清亮女声", "沉稳男声", "软萌萝莉", "高冷御姐", "知性女声", "纪录片男声",
+    ])
+    tap(descriptions, "纪录片男声")
+    expect(root.locator("#description")).to_have_value("中年男声，音色低沉厚实，语速稍慢，重音克制，句间停顿自然。")
     root.locator("#manage-design-presets").click()
+    tap(dialog, "隐藏预设")
+    expect(dialog.get_by_role("group", name="冷面吐槽", exact=True)).to_be_visible()
     tap(dialog, "添加预设")
     dialog.get_by_label("预设名称").fill("新旁白")
     dialog.locator("textarea").fill("温柔平和，语速稍慢。")
@@ -232,9 +262,7 @@ def check(page):
     root.locator('[data-page="edit"]').click()
     expect(root.locator("#edit-text")).to_be_disabled()
     def import_edit(ms):
-        with page.expect_file_chooser() as chooser:
-            root.locator("#import-edit").click()
-        chooser.value.set_files({"name":"声音素材.wav", "mimeType":"audio/wav", "buffer":recording(16000,ms,120)})
+        pick_audio(page, "edit", "声音素材.wav", recording(16000,ms,120))
     import_edit(13000)
     expect(root.locator("#edit-player input")).to_have_attribute("max","13000")
     expect(root.locator("#edit-text")).to_have_value("")
@@ -256,14 +284,58 @@ def check(page):
     tap(dialog,"应用裁剪")
     expect(root.locator("#edit-player input")).to_have_attribute("max","60000")
     expect(root.locator("#edit-text")).to_have_value("")
-    check_width(root,".edit-sources",".edit-rate",".voice-nav")
+    check_width(root,"#edit-page .audio-sources",".edit-rate",".voice-nav")
     check_android_ui(page)
+    check_preset_upgrade(page)
     assert not errors, errors
+
+
+def check_preset_upgrade(page):
+    url=page.url
+    origin=url.split("/",3)[:3]
+    origin="/".join(origin)
+    response=page.request.post(origin+"/api/rhythmLibrary",headers={"Origin":origin},data={
+        "rows":[{"id":5,"hidden":False},{"id":1,"hidden":False},
+                {"id":6,"name":"我的语气","speed":108,"style":"轻松","hidden":False}],
+    })
+    assert response.ok
+    page.evaluate("""() => localStorage.setItem("voice.presets.description", JSON.stringify([
+        ["清亮女声","年轻女声，音色明亮，语气亲切，语速轻快。",true],
+        ["温柔旁白","柔和的女声，轻声讲述，语速稍慢，带一点笑意。"],
+        ["我的音色","温和自然。"]
+    ]))""")
+    page.goto(origin+"/")
+    root=phone(page)
+    root.locator('[data-page="design"]').click()
+    expect(root.locator("#design-presets button")).to_have_text([
+        "清亮女声","沉稳男声","软萌萝莉","高冷御姐","知性女声","纪录片男声","我的音色",
+    ])
+    root.locator("#manage-design-presets").click()
+    dialog=root.locator("#voice-dialog")
+    tap(dialog.get_by_role("group",name="知性女声",exact=True),"隐藏")
+    tap(dialog,"关闭")
+    root.locator('[data-page="edit"]').click()
+    options=root.locator("#presets")
+    expect(options.get_by_role("button",name="我的语气",exact=True)).to_be_visible()
+    root.locator("#rhythm-link").click()
+    expect(dialog.get_by_role("group",name="吐槽",exact=True)).to_be_visible()
+    tap(dialog.get_by_role("group",name="吐槽",exact=True),"删除")
+    tap(dialog,"确认删除")
+    tap(dialog,"关闭")
+    page.reload()
+    phone(page)
+    root.locator('[data-page="edit"]').click()
+    expect(options.get_by_role("button",name="吐槽",exact=True)).to_have_count(0)
+    expect(options.get_by_role("button",name="实测推荐",exact=True)).to_have_count(1)
+    root.locator('[data-page="design"]').click()
+    expect(root.locator("#design-presets button")).to_have_text([
+        "清亮女声","沉稳男声","软萌萝莉","高冷御姐","纪录片男声","我的音色",
+    ])
 
 
 if __name__ == "__main__":
     deps = Path(os.environ.get("ANDROID_HOME", "D:/X86/AndroidSDK")).parent / "AndroidData/Jisheng/lite-dev/testpackages"
-    with tempfile.TemporaryDirectory() as directory, ThreadingHTTPServer(("127.0.0.1", 0), Preview) as server:
+    with tempfile.TemporaryDirectory() as directory, PreviewServer(("127.0.0.1", 0), Preview) as server:
         python_path = os.environ.get("JISHENG_PREVIEW_PYTHON_PATH") or (deps if deps.is_dir() else None)
         server.workspace = Workspace(Path(directory), python_path)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -282,4 +354,4 @@ if __name__ == "__main__":
         finally:
             server.shutdown()
             thread.join()
-    print("窄屏、设计预设重载、组合录音时长与顺序、取消编辑、音色复用、模拟安卓导入进度、失败重试和详情返回通过。")
+    print("窄屏、预设升级与重载、组合录音时长与顺序、取消编辑、音色复用、模拟安卓导入进度、失败重试和详情返回通过。")

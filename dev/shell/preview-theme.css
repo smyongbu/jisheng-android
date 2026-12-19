@@ -10,6 +10,7 @@
 :root[data-preview-theme="dark"] .screen-ratio{color:#d4dce7!important}
 :root[data-preview-theme="dark"] .preview-guide a{color:#b3a6ff}
 :root[data-preview-theme="dark"] .preview-guide button,:root[data-preview-theme="dark"] .preview-guide select{background:#222832;color:#e0e7ef;border-color:#3d4858}
+:root[data-preview-theme="dark"] #playSimulation { color:#c9bfff; background:transparent; border-color:#635c89 }
 :root[data-preview-theme="dark"] .size-switch button.is-active{background:#303349;border-color:#aaa0ee;color:#e4deff}
 :root[data-preview-theme="dark"] .gesture-color-control{color:#c9d2df}
 :root[data-preview-theme="dark"] .phone-frame{border-color:#303947;box-shadow:0 24px 70px #0006}

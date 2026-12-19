@@ -27,6 +27,7 @@ final class Models {
         "936b7c8f717e734d2f4333060c3ff905c0eee03d83d80b0038548a461251aafa",
         "68c9c943840f7d9cf3e8a4970ba50f404feb5277f611fa82b7e72267786fa84a"
     };
+    static final String ASR_ASSET = "asr/model.int8.onnx";
     static final long LIMIT = 8_000_000_000L;
 
     static int studioModel(String cloneModel) throws IOException {
@@ -38,6 +39,13 @@ final class Models {
     }
     static File path(Context c, int i) { return new File(c.getFilesDir(), FILES[i]); }
     static boolean installed(Context c, int i) {
+        if (i == ASR) {
+            try (var asset = c.getAssets().openFd(ASR_ASSET)) {
+                return asset.getLength() == SIZES[ASR];
+            } catch (IOException e) {
+                return false;
+            }
+        }
         return SIZES[i] <= LIMIT && path(c,i).length() == SIZES[i];
     }
     static boolean supportsDots() {
@@ -100,6 +108,7 @@ final class Models {
     }
 
     static void importModel(Context c, Uri uri, int i, java.util.function.IntConsumer progress) throws Exception {
+        if (i == ASR) throw new IOException("中文识别模型已内置");
         File dest = path(c,i);
         if (!supportsDots() || SIZES[i] > LIMIT) throw new IOException("此设备不支持该模型");
         if (new android.os.StatFs(c.getFilesDir().getPath()).getAvailableBytes() < SIZES[i] + 300_000_000L)

@@ -332,6 +332,22 @@ public class RenderQueueTest {
         }
     }
 
+    @Test public void onlyQueuedInputsStayProtectedUntilTheirLastUse() throws Exception {
+        RenderQueue queue = new RenderQueue(saved);
+        String first = queue.add("tts", new JSONObject().put("text", "台词").put("refId", "ref"), new JSONObject(), null).id;
+        String clone = queue.add("clone", new JSONObject().put("refId", "ref"), new JSONObject(), null).id;
+        String edit = queue.add("edit", new JSONObject().put("sourceJobId", first), new JSONObject(), null).id;
+        assertTrue(queue.usesAudio("ref"));
+        assertFalse(queue.usesAudio("other"));
+        queue.finish(first, "ok", "完成", "output", null);
+        assertTrue(queue.usesAudio("ref"));
+        assertTrue(queue.usesAudio("output"));
+        queue.cancel(edit, true);
+        assertFalse(queue.usesAudio("output"));
+        queue.finish(clone, "ok", "完成", "other", null);
+        assertFalse(queue.usesAudio("ref"));
+    }
+
     @Test public void restartSkipsInterruptedHeadAndKeepsWaitingSnapshots() throws Exception {
         RenderQueue queue = new RenderQueue(saved);
         String active = queue.add("tts", new JSONObject().put("text", "台词"), new JSONObject(), null).id;

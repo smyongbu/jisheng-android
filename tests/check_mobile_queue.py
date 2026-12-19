@@ -2,13 +2,12 @@
 import os
 import tempfile
 import threading
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
 from check_mobile_ui import INSPECT, SHELL, SIZES, Preview
-from dev_preview import DemoWorkspace
+from dev_preview import DemoWorkspace, PreviewServer
 
 
 class QueueDemo(DemoWorkspace):
@@ -177,8 +176,8 @@ def check(page, demo):
     expect(inline.locator("[data-job-id]")).to_have_count(2)
     expect(queue.locator("[data-take-id]")).to_have_count(1)
     expect(root.locator("#tasks-badge")).to_have_text("4")
-    expect(root.locator("#clone-asr")).to_be_disabled()
-    expect(root.locator("#clone-asr-hint")).to_have_text("队列运行中，完成后可转录")
+    expect(root.locator("#clone-asr")).to_be_enabled()
+    expect(root.locator("#clone-asr-hint")).to_be_hidden()
     root.locator("#clone-text").fill("接着生成克隆。")
     clone = submit("clone")
     root.locator('[data-page="edit"]').tap()
@@ -347,6 +346,88 @@ def check(page, demo):
     assert all(take["voice"] == 2 for take in generated)
     for line in lines:
         expect(root.locator("#takes .take-title").filter(has_text=line)).to_have_count(1)
+    assert not errors, errors
+
+
+def check_audio_while_rendering(page, demo):
+    """A pending render must not block preparing the next clone or edit."""
+    page.set_default_timeout(8000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("filechooser", lambda _: errors.append("打开了系统文件选择器"))
+    page.on("response", lambda r: errors.append(r.url) if r.status >= 400 else None)
+    root = page.locator("#phoneApp")
+    page.goto("/demo/")
+    page.add_style_tag(content=SHELL)
+    expect(root.locator("#voice-options button").first).to_be_visible()
+
+    def submit(kind):
+        with page.expect_response("**/demo/api/start") as response:
+            root.locator("#generate").tap()
+        result = response.value.json()["result"]
+        assert result["queue"][-1]["kind"] == kind
+        return result["id"]
+
+    root.locator("#script").fill("冷启动配音。")
+    first = submit("tts")
+    root.locator('[data-page="clone"]').tap()
+    root.locator("#clear-clone").tap()
+    root.locator("#import-clone").tap()
+    picker = root.get_by_role("dialog", name="文件", exact=True)
+    picker.get_by_role("button", name="男声样音.wav").tap()
+    expect(root.locator("#clone-label")).to_have_text("男声样音.wav")
+    expect(root.locator("#clone-asr")).to_be_enabled()
+    root.locator("#clone-asr").tap()
+    dialog = root.locator("#voice-dialog")
+    expect(dialog).to_have_accessible_name("核对录音原话")
+    expect(root.locator("#inline-queue [data-job-id]").first).to_have_attribute("data-job-id",first)
+    dialog.get_by_role("button",name="填入录音原话").tap()
+    root.locator("#edit-clone").tap()
+    expect(dialog.locator("#ref-editor-asr")).to_be_enabled()
+    expect(dialog.locator("#ref-editor-asr-hint")).to_be_hidden()
+    # A second sample leaves less time than the recorder's built-in sample.
+    dialog.get_by_role("button",name="上传音频",exact=True).tap()
+    picker.get_by_role("button",name="男声样音.wav").tap()
+    expect(dialog.locator(".ref-clip")).to_have_count(2)
+    remaining = dialog.locator("#ref-record-budget").inner_text()
+    assert remaining.startswith("还可录 ") and 0 < float(remaining.split()[1]) < 2
+    dialog.get_by_role("button",name="录音",exact=True).tap()
+    expect(dialog.get_by_role("progressbar",name="录音进度")).to_have_attribute("max",remaining.split()[1])
+    expect(dialog.locator(".ref-clip")).to_have_count(3,timeout=5000)
+    expect(dialog.locator("#ref-record-budget")).to_contain_text("已无录音时长")
+    expect(dialog.get_by_role("button",name="录音",exact=True)).to_be_disabled()
+    expect(dialog.get_by_role("button",name="使用参考录音")).to_be_enabled()
+    dialog.get_by_role("button",name="取消",exact=True).tap()
+    root.locator("#denoise-clone").tap()
+    expect(root.locator("#denoise-clone")).to_have_attribute("aria-checked", "true")
+    root.locator("#clone-transcript").fill(demo.line)
+    root.locator("#clone-text").fill("配音时导入录音并提交克隆。")
+    clone = submit("clone")
+    root.locator('[data-page="edit"]').tap()
+    root.locator("#record-edit").tap()
+    root.get_by_role("button", name="停止录音").tap()
+    expect(root.locator("#edit-name")).to_have_text("模拟麦克风录音.wav")
+    root.locator("#denoise-edit").tap()
+    expect(root.locator("#denoise-edit")).to_have_attribute("aria-checked", "true")
+    root.locator("#edit-percent").fill("93")
+    edit = submit("edit")
+    expect(root.locator("#tasks-badge")).to_have_text("3")
+    assert demo.started == [first]
+    assert [item["id"] for item in demo.state()["queue"]] == [first, clone, edit]
+    # Changing the preview library must not merge the two queues or lose pending jobs.
+    page.locator('[data-source="local"]').evaluate("el=>el.click()")
+    expect(page.locator("#phoneFrame")).to_have_attribute("data-preview-source", "local")
+    expect(root.locator("#tasks-badge")).to_be_hidden()
+    page.locator('[data-source="demo"]').evaluate("el=>el.click()")
+    expect(page.locator("#phoneFrame")).to_have_attribute("data-preview-source", "demo")
+    expect(root.locator("#tasks-badge")).to_have_text("3")
+    demo.finish_load.set()
+    expect(root.locator("#tasks-badge")).to_be_hidden(timeout=12000)
+    assert demo.started == [first, clone, edit]
+    assert [item["state"] for item in demo.state()["recent"]] == ["ok"] * 3
+    root.locator('[data-page="clone"]').tap()
+    expect(root.locator("#clone-asr-hint")).to_be_hidden()
+    expect(root.locator("#clone-asr")).to_be_enabled()
     assert not errors, errors
 
 
@@ -634,8 +715,10 @@ def check_legacy_preview(page, demo):
 
 def run_size(browser, size, scenario):
     width, height = map(int, size.split("x"))
-    with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Preview) as server:
-        server.demo = QueueDemo(Path(tmp))
+    with tempfile.TemporaryDirectory() as tmp, PreviewServer(("127.0.0.1", 0), Preview) as server:
+        if scenario is check_audio_while_rendering:
+            server.workspace = DemoWorkspace(Path(tmp)/"local", None)
+        server.demo = QueueDemo(Path(tmp)/"demo")
         server.demo_lock = threading.Lock()
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -664,6 +747,8 @@ if __name__ == "__main__":
             for size in SIZES:
                 run_size(browser, size, check)
                 print(f"{size} · 首次自动加载、四页排队、重开页面、移除、取消、失败接续、批量配音与作品快照、未查看计数与筛选已读通过。")
+                run_size(browser, size, check_audio_while_rendering)
+                print(f"{size} · 配音中导入、录音、降噪、克隆和编辑接续通过。")
                 run_size(browser, size, check_inline_queue)
                 print(f"{size} · 直接选中任务卡、移除、取消与预约编辑通过。")
                 run_size(browser, size, check_queued_edit)

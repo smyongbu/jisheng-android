@@ -1,5 +1,6 @@
 """Loopback development server. Both entry points use the packaged WebView source."""
 import argparse
+from array import array
 from collections import deque
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ STATIC = {
 }
 VOICES = [f"{gender}声 {n}" for first in (1, 3, 5) for gender in ("女", "男") for n in (first, first + 1)]
 MAX_WAVE = 100_000_000
+FFMPEG = ROOT.parents[1] / "创作工坊/tools/ffmpeg-runtime/ffmpeg.exe"
 LOG = logging.getLogger("jisheng.preview")
 AUDIO_CLI = ROOT.parents[1] / "创作工坊/TTS模型/运行环境/audio.cpp-v0.9.8-cpu/audiocpp_cli.exe"
 SPEAKERS = UI.parent / "speakers"
@@ -189,11 +191,17 @@ def validated_rhythms(data):
             if not name:
                 raise ValueError("节奏名称不能为空")
             speed = row.get("speed")
-            if type(speed) is not int or not 80 <= speed <= 130:
-                raise ValueError("语速请输入 80 到 130 之间的整数")
+            if type(speed) is not int or not 80 <= speed <= 145:
+                raise ValueError("语速请输入 80 到 145 之间的整数")
             item.update(name=name,speed=speed,style=checked_text(row.get("style",""),80))
         result.append(item)
-    return {"rows":result}
+    library = {"rows":result}
+    if "defaultsVersion" in data:
+        version = data["defaultsVersion"]
+        if type(version) is not int or not 0 <= version <= 2_147_483_647:
+            raise ValueError("内置风格版本无效")
+        library["defaultsVersion"] = version
+    return library
 
 
 def tuning(meta,key):
@@ -207,8 +215,8 @@ def edit_settings(data, render=False):
     if not isinstance(data,dict):
         raise ValueError("无效的声音编辑设置")
     speed, preset = data.get("speed",100), data.get("preset",-1)
-    if type(speed) is not int or not 80 <= speed <= 130:
-        raise ValueError("语速请输入 80 到 130 之间的整数")
+    if type(speed) is not int or not 80 <= speed <= 145:
+        raise ValueError("语速请输入 80 到 145 之间的整数")
     if type(preset) is not int or not -1 <= preset <= 2_147_483_647:
         raise ValueError("风格编号无效")
     source_job = checked_text(data.get("sourceJobId", ""), 100)
@@ -234,7 +242,7 @@ def validated_draft(data):
     draft = {}
     for key, size in (("text",1500),("style",80),("refId",100),("transcript",260)):
         draft[key] = checked_text(data.get(key,""),size)
-    for key,default,lo,hi in (("voice",0,0,len(VOICES)-1),("speed",100,80,130),
+    for key,default,lo,hi in (("voice",0,0,len(VOICES)-1),("speed",100,80,145),
                               ("preset",0,-1,2_147_483_647)):
         value = data.get(key,default)
         if type(value) is not int or not lo <= value <= hi:
@@ -259,6 +267,48 @@ def wav_duration(path, verify_data=False):
             if len(sound.readframes(1)) != 2*sound.getnchannels():
                 raise ValueError("WAV 内容不完整")
         return (count*1000 + rate-1)//rate
+
+
+def denoise_audio(source, output):
+    if not 100 <= wav_duration(source, True) <= 60000:
+        raise ValueError("请选择 0.1 至 60 秒的音频")
+    exe = str(FFMPEG) if FFMPEG.is_file() else shutil.which("ffmpeg")
+    if not exe:
+        raise ValueError("开发环境缺少 FFmpeg，无法试听降噪")
+    with wave.open(str(source), "rb") as sound:
+        rate = sound.getframerate()
+        step = rate // 10
+        channels = sound.getnchannels()
+        levels = []
+        while data := sound.readframes(step):
+            samples = array("h",data)
+            if sys.byteorder != "little":
+                samples.byteswap()
+            mono = samples if channels == 1 else ((samples[i]+samples[i+1])/2 for i in range(0,len(samples),2))
+            levels.append(sum(value*value for value in mono)/(len(samples)//channels))
+    span = min(5,len(levels))
+    best = min(range(len(levels)-span+1),key=lambda i: sum(levels[i:i+span]))
+    ordered = sorted(levels)
+    length = best*step/rate
+    end = (best+span)*step/rate
+    profile_duration = end-length
+    if span == 5 and sum(levels[best:best+span])/span < .12*ordered[len(ordered)*3//4]:
+        # Learn the profile before the original samples enter the filter.
+        graph = (
+            f"[0:a]asplit[full][noise];[noise]atrim=start={length}:end={end},"
+            "asetpts=PTS-STARTPTS[profile];[profile][full]concat=n=2:v=0:a=1,"
+            "highpass=f=65,apad=pad_dur=0.025,asendcmd=c='0.03 afftdn sn start;0.40 afftdn sn stop',"
+            f"afftdn=nr=9:nf=-48:gs=5,atrim=start={profile_duration+.025},asetpts=PTS-STARTPTS[out]"
+        )
+    else:
+        graph = "[0:a]highpass=f=65[out]"
+    # At 24 kHz the denoiser introduces 25 ms of delay. Keep preview and original aligned.
+    args = [exe,"-nostdin","-v","error","-y","-i",str(source),"-filter_complex",
+            graph.replace("[0:a]", "[0:a]aresample=24000,aformat=channel_layouts=mono,"),
+            "-map","[out]","-c:a","pcm_s16le",str(output)]
+    result = subprocess.run(args,capture_output=True,timeout=12)
+    if result.returncode:
+        raise ValueError("无法处理这段音频")
 
 
 @dataclass
@@ -287,6 +337,8 @@ class Workspace:
         self.process = None
         self.meanflow = None
         self.expiry = None
+        self.noise_preview = None
+        self.transcription_source = None
         try:
             self.engine = subprocess.run(
                 [sys.executable,"-c","import numpy, sherpa_onnx"],env=self.environment,
@@ -361,7 +413,7 @@ class Workspace:
     def state(self):
         takes = [read_json(file) for file in sorted(self.data.glob("[0-9]*.json"),reverse=True)
                  if file.with_suffix(".wav").is_file()]
-        return {**self.queue_state(), "takes":takes,"draft":read_json(self.data/"draft.json"),
+        return {**self.queue_state(), "supportsDenoise":True, "parallelTranscription":True, "takes":takes,"draft":read_json(self.data/"draft.json"),
                 "voiceLibrary":read_json(self.data/"voices.json"),"speakers":VOICES,
                 "rhythmLibrary":read_json(self.data/"rhythms.json"),
                 "models":[{"name":name,"installed":dots_ready(i)}
@@ -493,6 +545,8 @@ class Workspace:
             if not self.simulated and not fire_ready(model):
                 raise ValueError(f"本机缺少 {FIRE_MODELS[model][0]} Q8 模型或 audio.cpp 引擎")
         elif kind == "asr":
+            if self.transcription_source is not None:
+                raise ValueError("正在转录原话")
             if not self.engine:
                 raise ValueError("转录需安装 sherpa-onnx 与 numpy")
             meta = {"id":data["id"]}
@@ -557,7 +611,7 @@ class Workspace:
 
     def launch(self, kind, data, texts=None):
         if self.jobs and (kind not in GENERATORS or self.jobs[0].status["kind"] == "asr"):
-            raise ValueError("请等当前任务完成")
+            raise ValueError("当前任务正在转录" if self.jobs[0].status["kind"] == "asr" else "当前任务队列运行中，暂时无法单独加载模型或转录")
         # All lines share the same validated reference, voice and model settings.
         settings = self.prepare_job(kind, data, texts)
         entries = [settings] if texts is None else [dict(settings, text=text) for text in texts]
@@ -825,11 +879,25 @@ class Workspace:
                     self.retain_model(job)
                 LOG.info("任务 %s 完成 %s 用时 %.1f 秒", job["id"], kind, time.monotonic()-started)
 
-    def ensure_idle(self):
-        if self.jobs:
-            raise ValueError("请等当前任务完成")
+    def transcribe(self, source_id):
+        with self.lock:
+            if self.transcription_source is not None or (self.jobs and self.jobs[0].status["kind"]=="asr"):
+                raise ValueError("正在转录原话")
+            if not self.engine:
+                raise ValueError("转录需安装 sherpa-onnx 与 numpy")
+            source = self.take(source_id)
+            self.transcription_source = source_id
+        try:
+            if self.simulated:
+                return {"text":self.line}
+            return self.edit_audio("asr",source)
+        finally:
+            with self.lock:
+                self.transcription_source = None
 
     def dispatch(self, action, payload):
+        if action=="transcribe":
+            return self.transcribe(payload["id"])
         with self.lock:
             if action=="state":
                 return self.state()
@@ -854,9 +922,41 @@ class Workspace:
                 return self.job_status(payload["id"])
             if action=="cancel":
                 return self.cancel(payload["id"], payload.get("waiting") is True)
-            if action in ("delete","trim","joinReference"):
-                self.ensure_idle()
+            if action == "denoisePreview":
+                original = self.take(payload["id"])
+                with tempfile.TemporaryDirectory(dir=self.data) as directory:
+                    result = Path(directory)/"denoised.wav"
+                    denoise_audio(original,result)
+                    duration = wav_duration(result,True)
+                    token = "denoise-" + new_id()
+                    if self.noise_preview:
+                        self.noise_preview[1].unlink(missing_ok=True)
+                    sample = self.data/".denoise-preview.wav"
+                    result.replace(sample)
+                    self.noise_preview = (token,sample,read_json(original.with_suffix(".json")).get("text",""))
+                    return {"id":token,"duration":duration}
+            if action in ("denoiseSave","denoiseDiscard"):
+                sample = self.noise_preview
+                if not sample or sample[0] != payload["id"]:
+                    if action == "denoiseDiscard":
+                        return {}
+                    raise ValueError("降噪试听已失效，请重新处理")
+                result = {}
+                if action == "denoiseSave":
+                    with tempfile.TemporaryDirectory(dir=self.data) as directory:
+                        copy = Path(directory)/"denoised.wav"
+                        shutil.copyfile(sample[1],copy)
+                        meta = self.commit(copy,{"name":"降噪录音","text":sample[2]})
+                    result["id"] = meta["id"]
+                self.noise_preview = None
+                sample[1].unlink(missing_ok=True)
+                return result
             if action=="delete":
+                if payload["id"]==self.transcription_source:
+                    raise ValueError("正在转录这段音频，不能删除")
+                if any(payload["id"] in (item.meta.get("refId"), item.meta.get("sourceId"), item.meta.get("id"))
+                       for item in self.jobs):
+                    raise ValueError("当前任务或排队任务正在使用这段音频，不能删除")
                 for row in read_json(self.data/"voices.json").get("dots",[]):
                     if row["id"]==payload["id"]:
                         raise ValueError(f"音色「{row['name']}」正在使用这段录音，请先在整段音色设置中移除该音色")
@@ -972,6 +1072,11 @@ class DemoWorkspace(Workspace):
                 job.update(self.loaded)
 
 
+class PreviewServer(ThreadingHTTPServer):
+    # The phone shell and app request their scripts and styles in parallel on cold start.
+    request_queue_size = 64
+
+
 class Preview(BaseHTTPRequestHandler):
     def workspace(self, demo):
         if not demo:
@@ -1022,7 +1127,10 @@ class Preview(BaseHTTPRequestHandler):
                 self.audio(SPEAKERS / (speaker[1]+".wav"))
                 return
             if path.startswith(("/audio/","/demo/audio/")) and path.endswith(".wav"):
-                self.audio(self.workspace(path.startswith("/demo/")).take(path.split("/audio/",1)[1][:-4]))
+                workspace = self.workspace(path.startswith("/demo/"))
+                id = path.split("/audio/",1)[1][:-4]
+                sample = workspace.noise_preview
+                self.audio(sample[1] if sample and sample[0]==id else workspace.take(id))
                 return
             match=re.fullmatch(r"/(ui|shell)/([A-Za-z0-9_.-]+)",path)
             if match:
@@ -1154,7 +1262,7 @@ def main():
                        Path(os.environ.get("ANDROID_HOME","D:/X86/AndroidSDK")).parent/"AndroidData/Jisheng/lite-dev/testpackages")
         python_path=args.python_path or (local_deps if local_deps.is_dir() else None)
         workspace=Workspace(args.data,python_path)
-        with tempfile.TemporaryDirectory(prefix="jisheng-demo-") as folder, ThreadingHTTPServer(("127.0.0.1",args.port),Preview) as server:
+        with tempfile.TemporaryDirectory(prefix="jisheng-demo-") as folder, PreviewServer(("127.0.0.1",args.port),Preview) as server:
             server.demo_lock=threading.Lock()
             server.demo_dir=folder
             server.demo=None

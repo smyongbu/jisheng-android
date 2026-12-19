@@ -87,7 +87,7 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .form-section{margin-top:18px}
 #phoneApp .form-section + .form-section{margin-top:21px}
 #phoneApp #clone-page .form-section{margin-top:13px}
-#phoneApp #clone-page :is(.recording-source,textarea){margin-top:5px}
+#phoneApp #clone-page textarea{margin-top:5px}
 #phoneApp #clone-page textarea{font-size:1rem;scroll-margin-block:10px}
 #phoneApp .title-tool{margin:-5px 0 -5px auto;font-size:.9rem;font-weight:400}
 #phoneApp .settings-button{display:grid;place-items:center;width:44px;min-height:44px;margin:-7px -8px -7px -7px;color:var(--muted)}
@@ -117,22 +117,43 @@ body.app-window{margin:0;background:#101218}
 }
 #phoneApp #voice-options p{flex-basis:100%}
 
-/* The source stays available for playback while editing a new copy. */
-#phoneApp .edit-source{margin-top:9px;border-radius:16px;background:var(--card);border:1px solid var(--border);overflow:hidden}
-#phoneApp #edit-original{padding:13px 14px;border-bottom:1px solid var(--rule)}
-#phoneApp #edit-name{overflow-wrap:anywhere;line-height:1.5}
+/* Shared source picker for voice cloning and editing. */
+#phoneApp .audio-source{margin-top:5px;padding:0 12px;border-radius:16px;background:var(--card);border:1px solid var(--border);display:flex;flex-direction:column}
+#phoneApp .audio-original{padding:13px 0 10px;border-bottom:1px solid var(--rule)}
+#phoneApp .audio-source-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+#phoneApp .audio-source-heading .take-title{min-width:0;line-height:1.5;font-size:.95rem}
+#phoneApp .audio-sources{display:flex;padding:8px 0}
+#phoneApp .audio-sources button{
+  flex:1;min-width:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;min-height:65px;
+  font-size:.87rem;background:transparent;border:none;position:relative;padding:6px 0;
+}
+#phoneApp .audio-sources button+button::before{content:"";position:absolute;left:0;height:32px;border-left:1px solid var(--rule)}
+#phoneApp .audio-sources button:active{background:var(--field)}
+#phoneApp .audio-sources svg{color:var(--blue);width:23px;height:23px}
+#phoneApp .audio-sources .icon-record{color:var(--primary)}
+#phoneApp .audio-sources :is(.icon-voice,.icon-lines){color:var(--green)}
+#phoneApp :is(#clear-clone,#clear-edit){font-size:.9rem;font-weight:400}
+#phoneApp .audio-original:not([hidden]) + .audio-sources{padding:2px 0}
+#phoneApp .audio-original:not([hidden]) + .audio-sources button{font-size:.81rem;min-height:44px}
+#phoneApp .audio-original:not([hidden]) + .audio-sources svg{display:none}
+#phoneApp .audio-original:not([hidden]) + .audio-sources button::before{height:16px}
+#phoneApp .denoise-switch{
+  display:flex;align-items:center;gap:8px;flex:none;margin:-9px 0;
+  padding:0;border:0;background:transparent;color:var(--muted);font-size:.92rem;
+}
+#phoneApp .denoise-switch span{
+  display:flex;align-items:center;width:40px;height:23px;padding:3px;
+  border-radius:16px;background:#525e73;
+}
+#phoneApp .denoise-switch span::before{
+  content:"";width:17px;height:17px;border-radius:50%;background:var(--text);
+}
+#phoneApp .denoise-switch[aria-busy=true] span{background:var(--primary);justify-content:center}
+#phoneApp .denoise-switch[aria-checked=true]{color:var(--green)}
+#phoneApp .denoise-switch[aria-checked=true] span{background:var(--green);justify-content:flex-end}
+#phoneApp .denoise-switch[aria-checked=true] span::before{background:var(--mint)}
 #phoneApp #edit-pending{margin-top:5px;font-size:.9rem;line-height:1.5;color:var(--green)}
 #phoneApp #edit-text[readonly]{border-color:var(--rule);color:var(--muted)}
-#phoneApp .edit-sources{display:flex;padding:6px}
-#phoneApp .edit-sources button{flex:1;gap:8px;min-height:48px;background:transparent;border:0;font-size:.95rem}
-#phoneApp .edit-sources button+button{border-left:1px solid var(--border);border-radius:0}
-#phoneApp .edit-sources button:active{background:var(--field)}
-#phoneApp .edit-sources svg{width:21px;height:21px;color:var(--green)}
-#phoneApp .edit-sources:has(#choose-queued-edit:not([hidden])) button{padding-inline:3px;gap:5px;min-width:0}
-@container (max-width:350px){
-  #phoneApp .edit-sources:has(#choose-queued-edit:not([hidden])) button{flex-direction:column;gap:4px}
-}
-#phoneApp #import-edit svg{color:var(--blue)}
 #phoneApp #edit-prompt{min-height:46px;line-height:1.45}
 #phoneApp #edit-page textarea{font-size:1rem;scroll-margin-block:10px}
 #phoneApp .edit-rate{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:14px;margin-top:12px}
@@ -174,26 +195,6 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .clone-config button::after{
   content:"";width:6px;height:6px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin:-4px 2px 0 0;
 }
-#phoneApp .recording-source{margin-top:10px;padding:0 12px;border-radius:16px;background:var(--card);border:1px solid var(--border);display:flex;flex-direction:column}
-#phoneApp .clone-sources{display:flex;gap:0;margin:0;padding:8px 0}
-#phoneApp .clone-sources button{
-  display:flex;align-items:center;justify-content:center;flex-direction:column;gap:6px;min-height:65px;
-  font-size:.87rem;background:transparent;border:none;position:relative;padding:6px 0;
-}
-#phoneApp .clone-sources button + button::before{content:"";position:absolute;left:0;height:32px;border-left:1px solid var(--rule)}
-#phoneApp .clone-sources button:active{background:var(--field)}
-#phoneApp .clone-sources svg{color:var(--blue);width:23px;height:23px}
-#phoneApp #record-clone svg{color:var(--primary)}
-#phoneApp #saved-clone svg{color:var(--green)}
-#phoneApp #clear-clone{font-size:.9rem;font-weight:400}
-#phoneApp #clone-label{margin:0;padding:9px 0;font-size:.83rem}
-#phoneApp .recording-source:not(.has-audio) #clone-label{order:1;border-top:1px solid var(--rule);text-align:center}
-#phoneApp .recording-source.has-audio #clone-label{font-size:.95rem;color:var(--text);padding:13px 0 0}
-#phoneApp .recording-source.has-audio .clone-sources{border-top:1px solid var(--rule);padding:4px 0}
-#phoneApp .recording-source.has-audio .clone-sources button{flex-direction:row;font-size:.81rem;min-height:40px}
-#phoneApp .recording-source.has-audio .clone-sources svg{display:none}
-#phoneApp .recording-source.has-audio .clone-sources button::before{height:16px}
-#phoneApp .recording-source.has-audio #clone-player{padding-bottom:10px}
 
 /* Device models */
 #phoneApp .voice-header:has(#section-back:not([hidden])){position:sticky;top:0;z-index:3;background:var(--bg)}
@@ -577,7 +578,7 @@ body.app-window{margin:0;background:#101218}
 #phoneApp .ref-clip{padding-top:10px;min-width:0}
 #phoneApp .ref-clip+.ref-clip{border-top:1px solid #ffffff14}
 #phoneApp .ref-clip .ref-heading{min-height:32px;gap:12px;font-size:.94rem}
-#phoneApp .ref-clip-tools{display:flex;justify-content:flex-end;gap:4px}
+#phoneApp .ref-clip-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px}
 #phoneApp .ref-clip-tools button{padding:4px;min-width:44px;min-height:44px;font-size:.88rem}
 #phoneApp .ref-clip-tools button:nth-last-child(2){margin-left:auto}
 #phoneApp .ref-clip-tools button:disabled{color:var(--muted)}
@@ -773,8 +774,7 @@ body.app-window{margin:0;background:#101218}
   #phoneApp .script-tools button{font-size:.82rem;gap:3px}
   #phoneApp #design-presets .with-icon{font-size:.85rem;gap:4px}
   #phoneApp #design-presets svg{height:16px;width:16px}
-  #phoneApp .recording-source .clone-sources button{padding-inline:0;font-size:.84rem}
-  #phoneApp #clone-label{font-size:.8rem}
+  #phoneApp .audio-sources button{font-size:.84rem}
   #phoneApp .clone-config strong{font-size:.81rem}
   #phoneApp .voice-options button{padding-inline:5px;font-size:.88rem}
   #phoneApp .voice-card{padding:11px}

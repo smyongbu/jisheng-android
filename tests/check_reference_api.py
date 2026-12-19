@@ -66,10 +66,10 @@ def check_independent_edit(workspace, post):
     with wave.open(str(workspace.take(saved["id"])),"rb") as audio:
         assert audio.readframes(13000)==struct.pack("<h",700)*6400+struct.pack("<h",-500)*6400
     source=workspace.take(original).read_bytes()
-    form=dict(sourceId=original,text=data["text"],speed=115,style="轻快自然")
+    form=dict(sourceId=original,text=data["text"],speed=145,style="轻快自然")
     post("draft",dict(text="保留配音草稿",edit=form))
     assert post("state")["draft"]["edit"]["sourceId"]==original
-    for change,error in [({"sourceId":""},"选择"),({"text":" "},"原话"),({"speed":131},"语速"),
+    for change,error in [({"sourceId":""},"选择"),({"text":" "},"原话"),({"speed":146},"语速"),
                          ({"speed":100,"style":""},"调整"),({"sourceId":"nonexistent"},"不存在")]:
         post("start",dict(kind="edit",data=dict(form,**change)),error)
     with patch("dev_preview.dots_ready",side_effect=lambda i:i==1), patch.object(workspace,"run_command",side_effect=adjust) as edit:
@@ -77,7 +77,7 @@ def check_independent_edit(workspace, post):
         assert engine.synthesize.call_count==2 and edit.call_count==4
         assert result!=original and workspace.take(original).read_bytes()==source
         saved=next(t for t in post("state")["takes"] if t["id"]==result)
-        assert saved["kind"]=="edit" and saved["sourceId"]==original and saved["segmentFrames"]==[6400,6400]
+        assert saved["kind"]=="edit" and saved["speed"]==145 and saved["sourceId"]==original and saved["segmentFrames"]==[6400,6400]
         audio=post("upload",recording(16000,13000,210))["id"]
         result=finish("edit",dict(sourceId=audio,text="导入音频",speed=90))
         assert edit.call_count==5 and workspace.take(result).read_bytes()==workspace.take(audio).read_bytes()
@@ -122,7 +122,7 @@ def check(origin,workspace):
     post("rhythmLibrary",{"rows":[custom,dict(builtin,speed=120,name="改名")]})
     assert post("state")["rhythmLibrary"]==rhythms
     for change,error in [({"id":-1},"编号"),({"id":2_147_483_648},"编号"),({"id":True},"编号"),
-                         ({"hidden":"false"},"显示"),({"speed":131},"语速"),({"speed":80.5},"语速"),
+                         ({"hidden":"false"},"显示"),({"speed":146},"语速"),({"speed":80.5},"语速"),
                          ({"name":"　"},"为空"),({"name":"🎤"*11},"超过"),({"style":"字"*81},"超过")]:
         post("rhythmLibrary",{"rows":[dict(custom,**change)]},error)
     post("rhythmLibrary",{"rows":[builtin,builtin]},"重复")

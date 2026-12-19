@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.media.audiofx.NoiseSuppressor;
 import android.os.SystemClock;
 import org.json.JSONObject;
 import java.io.File;
@@ -61,11 +62,18 @@ final class VoiceRecorder {
 
     private void capture(Context context,Consumer<IOException> ready) {
         AudioRecord mic = null;
+        NoiseSuppressor suppressor = null;
         boolean started = false;
         try {
             mic = open(context);
             pcm = new short[(int)((long)rate * maxMillis / 1000)];
             if (stopped) throw new IOException("已取消录音");
+            try {
+                if (NoiseSuppressor.isAvailable()) suppressor = NoiseSuppressor.create(mic.getAudioSessionId());
+                if (suppressor!=null && suppressor.getEnabled()) suppressor.setEnabled(false);
+            } catch (RuntimeException ignored) {
+                // Some devices do not expose control of the capture effect.
+            }
             mic.startRecording();
             if (mic.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)
                 throw new IOException("无法开始录音，请检查麦克风是否被占用");
@@ -92,7 +100,8 @@ final class VoiceRecorder {
         } finally {
             if (mic!=null) {
                 try { if (started) mic.stop(); } catch (IllegalStateException ignored) {}
-                mic.release();
+                try { if (suppressor!=null) suppressor.release(); }
+                finally { mic.release(); }
             }
             if (!started) ready.accept(failure);
         }

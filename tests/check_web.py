@@ -13,6 +13,8 @@ from urllib.request import urlopen
 
 from playwright.sync_api import Error, sync_playwright, expect
 
+from check_mobile_flows import pick_audio
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -196,11 +198,23 @@ def rhythm_settings_check(page,root,url):
     options = root.locator("#presets")
     active = options.locator('[aria-pressed="true"]')
     summary = root.locator("#edit-prompt")
-    defaults = ["轻快自然","沉稳从容"]
+    desktop_presets = [
+        ("热烈快语", "145", "语气热烈，节奏紧凑，咬字清脆有力"),
+        ("实测推荐", "112", "语气笃定，重音清晰"),
+        ("推销", "120", "声音响亮，节奏紧凑"),
+        ("好物分享", "110", "语气亲切，声音带笑"),
+        ("萝莉", "110", "音调偏高，声音清脆，尾音轻扬"),
+        ("御姐", "95", "音调偏低，语气从容，落字干脆"),
+        ("傲娇", "110", "语气略硬，重音短促，句尾轻轻上扬"),
+        ("元气", "120", "声音明亮有力，节奏轻盈"),
+        ("吐槽", "125", "语气俏皮，重音分明，收尾利落"),
+    ]
+    defaults = ["轻快自然","沉稳从容",*[name for name, _, _ in desktop_presets]]
     expect(active).to_have_count(0)
     expect(summary).to_have_value("")
-    expect(options.locator("button")).to_have_text(defaults)
+    expect(options.locator("button")).to_have_text(defaults[:8])
     expect(options).to_have_css("display","grid")
+    assert options.locator("button").evaluate_all("buttons => new Set(buttons.map(button => button.offsetTop)).size") == 2
     options.get_by_role("button",name="轻快自然",exact=True).click()
     expect(active).to_have_text("轻快自然")
     expect(summary).to_have_value("轻快自然")
@@ -222,8 +236,13 @@ def rhythm_settings_check(page,root,url):
 
     settings.click()
     expect(dialog).to_have_accessible_name("配音风格设置")
-    expect(dialog.locator(".ref-tabs button")).to_have_text(["全部风格2","添加风格","隐藏风格"])
-    expect(dialog.locator(".voice-library-row .voice-reorder")).to_have_count(2)
+    expect(dialog.locator(".ref-tabs button")).to_have_text([f"全部风格{len(defaults)}","添加风格","隐藏风格"])
+    expect(dialog.locator(".voice-library-row .voice-reorder")).to_have_count(len(defaults))
+    for preset_name, percent, preset_prompt in desktop_presets:
+        tap(preset_name)
+        expect(active).to_have_text(preset_name)
+        expect(summary).to_have_value(preset_prompt)
+        expect(root.locator("#edit-percent")).to_have_value(percent)
     expect(row("轻快自然")).to_contain_text("预设")
     expect(row("轻快自然").get_by_role("button",name="编辑")).to_have_count(0)
     tap("沉稳从容")
@@ -239,9 +258,9 @@ def rhythm_settings_check(page,root,url):
     prompt.fill("轻声讲述")
     slider.fill("95")
     expect(speed).to_have_value("95")
-    speed.fill("131")
+    speed.fill("146")
     tap("保存风格")
-    expect(dialog.locator("#dialog-status")).to_contain_text("130")
+    expect(dialog.locator("#dialog-status")).to_contain_text("145")
     speed.fill("107")
     expect(slider).to_have_value("107")
     tap("保存风格")
@@ -257,27 +276,27 @@ def rhythm_settings_check(page,root,url):
     expect(active).to_have_text("睡前故事慢速旁白")
     expect(summary).to_have_value("温柔、舒缓")
     row("睡前故事慢速旁白").locator(".voice-reorder").press("ArrowUp")
-    expect(options.locator("button").nth(1)).to_have_text("睡前故事慢速旁白")
+    expect(dialog.locator(".voice-library-row").nth(len(defaults)-1)).to_have_attribute("aria-label","睡前故事慢速旁白")
     tap("隐藏","轻快自然")
-    expect(options.locator("button")).to_have_count(2)
+    expect(options.locator("button")).to_have_count(8)
     tap("关闭")
     page.goto(url+"demo/")
     root.locator('[data-page="edit"]').click()
-    expect(options.locator("button")).to_have_text(["睡前故事慢速旁白",defaults[1]])
+    expect(options.locator("button")).to_have_text(defaults[1:8]+["睡前故事慢速旁白"])
     expect(active).to_have_text("睡前故事慢速旁白")
     expect(summary).to_have_value("温柔、舒缓")
 
     settings.click()
     tap("隐藏风格")
     tap("显示","轻快自然")
-    expect(options.locator("button")).to_have_count(3)
+    expect(options.locator("button")).to_have_count(8)
     tap("全部风格")
     tap("编辑","睡前故事慢速旁白")
     expect(speed).to_have_value("96")
     tap("取消")
     tap("删除","睡前故事慢速旁白")
     tap("确认删除")
-    expect(options.locator("button")).to_have_text(defaults)
+    expect(options.locator("button")).to_have_text(defaults[:8])
     tap("关闭")
     root.locator("#reset-rhythm").click()
     expect(active).to_have_count(0)
@@ -383,7 +402,7 @@ def voice_library_check(page,root):
     expect(dialog.locator(".ref-tabs button")).to_have_text(["全部音色4","添加音色","隐藏音色"])
     expect(dialog.locator(".ref-actions")).to_have_count(0)
     tap("添加音色")
-    expect(dialog.locator(".ref-actions button")).to_have_text(["上传音频","开始录音","从作品选"])
+    expect(dialog.locator(".ref-actions button")).to_have_text(["上传音频","录音","从作品选"])
     expect(dialog.locator(".voice-library-row")).to_have_count(0)
     expect(dialog.get_by_role("button",name="添加内置音色")).to_have_count(0)
     expect(dialog.get_by_label("参考文本")).to_be_editable()
@@ -458,7 +477,7 @@ def reference_check(page,root,wav):
     settings()
     tap("添加音色")
     transcript.fill("这是一段录音原话。")
-    tap("开始录音")
+    tap("录音")
     expect(dialog.locator(".ref-time")).to_have_text("00:02",timeout=20000)
     tap("停止录音")
     expect(clips).to_have_count(1)
@@ -470,7 +489,7 @@ def reference_check(page,root,wav):
     transcript.fill("")
     expect(transcript).to_have_value("")
     expect(clips).to_have_count(0)
-    tap("开始录音")
+    tap("录音")
     expect(dialog.locator(".ref-time")).to_be_visible()
     tap("取消录音")
     expect(transcript).to_be_visible()
@@ -595,8 +614,7 @@ def studio_check(page,url):
     root.locator("#section-back").click()
     go("clone")
     root.locator("#clear-clone").click()
-    root.locator("#import-clone").click()
-    root.locator("#browser-wave").set_input_files({"name":"试听参考.wav","mimeType":"audio/wav","buffer":wav})
+    pick_audio(page,"clone","试听参考.wav",wav)
     expect(root.locator("#clone-label")).to_contain_text("试听参考.wav")
     expect(root.locator("#clone-transcript")).to_have_value("")
     root.locator("#clone-asr").click()

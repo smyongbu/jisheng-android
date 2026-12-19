@@ -12,23 +12,61 @@
   let savingLibrary = false;
   let rhythms = [];
   // Keep legacy IDs stable for saved drafts and takes.
-  const builtInRhythms = [
+  const legacyRhythms = [
     ["原语气", 100, ""], ["轻快自然", 115, "轻快自然"],
     ["开箱体验", 112, "略带惊喜"], ["科技新品", 120, "自信、清晰"],
     ["好物分享", 108, "亲切、真诚"], ["沉稳从容", 92, "沉稳从容"]
   ].map(([name,speed,style],id)=>({id,name,speed,style,hidden:false}));
-  const defaultRhythms = builtInRhythms.filter(row=>[1,5].includes(row.id));
+  // Custom presets start at ID 6. Reserve a separate range for the desktop presets.
+  const desktopRhythms = [
+    [1000, "热烈快语", 145, "语气热烈，节奏紧凑，咬字清脆有力"],
+    [1001, "实测推荐", 112, "语气笃定，重音清晰"],
+    [1002, "推销", 120, "声音响亮，节奏紧凑"],
+    [1003, "好物分享", 110, "语气亲切，声音带笑"],
+    [1004, "萝莉", 110, "音调偏高，声音清脆，尾音轻扬"],
+    [1005, "御姐", 95, "音调偏低，语气从容，落字干脆"],
+    [1006, "傲娇", 110, "语气略硬，重音短促，句尾轻轻上扬"],
+    [1007, "元气", 120, "声音明亮有力，节奏轻盈"],
+    [1008, "吐槽", 125, "语气俏皮，重音分明，收尾利落"]
+  ].map(([id,name,speed,style])=>({id,name,speed,style,hidden:false}));
+  const defaultRhythms = [...legacyRhythms.filter(row=>[1,5].includes(row.id)),...desktopRhythms];
+  const defaultRhythmById = new Map(defaultRhythms.map(row=>[row.id,row]));
+  const rhythmDefaultsVersion = 1;
   const defaults = {text:"", dots:true, fireVoice:false, voice:0, refId:"", transcript:""};
   const emptyEdit = ()=>({sourceId:"",sourceJobId:"",text:"",style:"",speed:100,preset:-1});
   let edit = emptyEdit();
-  const examples = [
-    ["清亮女声","年轻女声，音色明亮，语气亲切，语速轻快。"],
-    ["沉稳男声","成熟男声，声音低沉厚实，语气沉稳，吐字清晰。"],
-    ["温柔旁白","柔和的女声，轻声讲述，语速稍慢，带一点笑意。"],
-    ["活力少年","年轻男声，声音明亮有活力，语速稍快，充满好奇。"],
-    ["新闻播报","成年女声，吐字清晰有力，标准普通话，节奏稳定。"],
-    ["故事讲述","中年男声，声音温暖醇厚，语速舒缓，句尾自然停顿。"]
+  const voiceDescriptions = [
+    ["清亮女声","年轻女声，音调偏高，音色清亮，语速适中。"],
+    ["温柔女声","年轻女声，声音轻柔，略带气声，语速稍慢。",true],
+    ["清朗男声","年轻男声，音调中高，声音清透，咬字利落。",true],
+    ["沉稳男声","中年男声，声音低沉浑厚，语速平稳，停顿自然。"],
+    ["沙哑男声","年长男声，音调偏低，嗓音微哑，语速稍慢。",true],
+    ["软萌萝莉","高音女声，音色甜软，咬字轻巧，尾音上扬。"],
+    ["高冷御姐","成熟女声，音色低醇，语气清冷，收尾干脆。"],
+    ["傲娇少女","年轻女声，音调偏高，重音短促，句尾放软。",true],
+    ["元气少年","少年男声，声音明亮有力，语速稍快，语调起伏大。",true],
+    ["冷面吐槽","年轻男声，语调平淡，语速偏快，重读最后几个字。",true],
+    ["知性女声","成熟女声，音色清润，语气平和，吐字清楚，语速适中。"],
+    ["纪录片男声","中年男声，音色低沉厚实，语速稍慢，重音克制，句间停顿自然。"],
+    ["温柔旁白","柔和的女声，轻声讲述，语速稍慢，带一点笑意。",true],
+    ["活力少年","年轻男声，声音明亮有活力，语速稍快，充满好奇。",true],
+    ["新闻播报","成年女声，吐字清晰有力，标准普通话，节奏稳定。",true],
+    ["故事讲述","中年男声，声音温暖醇厚，语速舒缓，句尾自然停顿。",true]
   ];
+  const oldVoiceDescriptions = new Map([
+    ["清亮女声","年轻女声，音色明亮，语气亲切，语速轻快。"],
+    ["沉稳男声","成熟男声，声音低沉厚实，语气沉稳，吐字清晰。"]
+  ]);
+  function migrateVoiceDescriptions(saved) {
+    const savedByName = new Map(saved.map(row=>[row[0],row]));
+    const defaultsByName = new Map(voiceDescriptions.map(row=>[row[0],row]));
+    const isCustom = row=>row[1]!==defaultsByName.get(row[0])?.[1] && row[1]!==oldVoiceDescriptions.get(row[0]);
+    const migrated = voiceDescriptions.map(row=>{
+      const previous=savedByName.get(row[0]);
+      return previous && isCustom(previous) ? previous : row;
+    });
+    return [...migrated,...saved.filter(row=>!defaultsByName.has(row[0]))];
+  }
   const titles = {compose:"即声",design:"音色设计",clone:"声音克隆",edit:"声音编辑",tasks:"任务列表",works:"我的作品",models:"本地模型"};
   const modelFiles = [
     {kind:"mf", shortName:"MeanFlow", file:"dots-tts-mf-q8_0.gguf", size:"2.97 GB", memory:"4.5 GB",
@@ -99,7 +137,7 @@
     ]],
   ];
   const cloneLanguageNames = new Map(cloneLanguages.flatMap(([,options])=>options));
-  const freshStudio = () => ({design:{description:examples[0][1],text:""},clone:{refId:"",transcript:"",text:"",language:"Chinese",cloneModel:"instruct"}});
+  const freshStudio = () => ({design:{description:voiceDescriptions[0][1],text:""},clone:{refId:"",transcript:"",text:"",language:"Chinese",cloneModel:"instruct"}});
   const studio = freshStudio();
   const isStudio = key => key==="design" || key==="clone";
   function takeSection(take) {
@@ -132,20 +170,26 @@
   }
   const snapshot = () => ({...draft, voice:Math.max(0,draft.voice), ...studio,edit});
   let transcription = null, fileTarget = "";
+  let parallelTranscription=false, transcribing=false, pendingTranscript=null;
   let draft = {...defaults}, takes = [], models = [], page = "compose", job = "";
   let canTranscribe = false;
   let section = "compose";
   let activeTasks = [], recentTasks = [];
-  let supportsQueuedEdit = false;
+  let supportsQueuedEdit = false, supportsDenoise = false;
   let queueRevision = 0;
   const taskNames = {tts:"配音", design:"音色设计", clone:"声音克隆", edit:"声音编辑", load:"加载模型", asr:"转录"};
   const taskIcons = {tts:"voice", design:"design", clone:"clone", edit:"edit", load:"model", asr:"text"};
   let working = false, pendingTimer = 0, jobTimer = 0, fileMode = "", referencePick = false;
   const dialog = get("voice-dialog");
   const audio = new Audio();
+  // Generating a take only reads its source. Only model changes need an empty render queue.
+  function checkFileAction(changesModel=false) {
+    if (working) throw new Error("正在处理文件，请稍后再试");
+    if (changesModel && job) throw new Error("队列运行中，暂时无法更换或移除模型");
+  }
   // Keep source switching locked until the selected document has been read and applied.
   async function usingDemoFiles(action) {
-    if (working || recognizing()) throw new Error("请等当前任务完成");
+    checkFileAction();
     working=true;
     updateJobButton();
     try {
@@ -206,7 +250,7 @@
       const timeout = setTimeout(() => {
         pending.delete(id);
         reject(new Error("操作超时"));
-      }, (action === "pick" || action === "importScanned") ? 3600000 : 90000);
+      }, (action === "pick" || action === "importScanned") ? 3600000 : action==="transcribe" ? 180000 : 90000);
       pending.set(id, {resolve,reject,timeout,onProgress});
       port.postMessage(JSON.stringify({id,action,payload}));
     });
@@ -306,8 +350,8 @@
     appendTakeCards(recentWorks,visible,cards);
   }
   function transcriptionBlockReason() {
-    if (recognizing()) return "正在转录，请稍候";
-    if (job) return "队列运行中，完成后可转录";
+    if (transcribing || recognizing()) return "正在转录，请稍候";
+    if (job && !parallelTranscription) return "队列运行中，完成后可转录";
     if (working) return "文件处理中，完成后可转录";
     return "";
   }
@@ -363,6 +407,7 @@
   if (mainPages.includes(previewEntry)) page=section=previewEntry;
   function showPage(next, {parent=section, scope="all", pickFor=false, query="", order=workOrders[0]}={}) {
     if (!Object.prototype.hasOwnProperty.call(titles,next)) return;
+    editor.cancelOpening();
     if (preview) modelPickerRevision++;
     flushDraft();
     if (dialog.open) dialog.close();
@@ -446,13 +491,8 @@
     get("clone-language-value").textContent=cloneLanguageNames.get(studio.clone.language);
     get("clone-model-name").textContent=studio.clone.cloneModel==="base" ? "FireRedTTS3 Base" : "FireRedTTS3 Instruct";
     get("edit-clone").replaceChildren(tools.icon(ref?"edit":"join"),ref ? "编辑录音" : "组合录音");
+    paintAudioSource("clone",ref);
     get("saved-clone").hidden=!voiceLibrary.dots.some(row=>!row.hidden);
-    get("clone-label").textContent=ref ? ref.text || "参考录音" : "请使用本人或已授权的 1 至 12 秒清晰人声。";
-    get("clone-label").parentElement.classList.toggle("has-audio",!!ref);
-    get("clone-player").replaceChildren(...(ref ? [player(ref)] : []));
-    get("clear-clone").hidden=!ref;
-    get("import-clone").replaceChildren(tools.icon("upload"),ref?"更换音频":"导入音频");
-    get("clone-asr").hidden=!ref;
     updateJobButton();
     studioField("clone-transcript","clone","transcript");
   }
@@ -487,15 +527,26 @@
   }
 
   function persistRhythms(rows) {
-    return api("rhythmLibrary",{rows:rows.map(row=>builtInRhythms[row.id] ?
+    return api("rhythmLibrary",{defaultsVersion:rhythmDefaultsVersion,rows:rows.map(row=>legacyRhythms[row.id] ?
       {id:row.id,hidden:row.hidden} : row)});
   }
   async function loadRhythms(saved,legacy) {
     rhythms=(saved?.rows ?? defaultRhythms)
-      .filter(row=>row.id>=builtInRhythms.length || defaultRhythms.some(item=>item.id===row.id)).map(row=>({...builtInRhythms[row.id],...row}));
+      .filter(row=>row.id>=legacyRhythms.length || defaultRhythmById.has(row.id))
+      .map(row=>{
+        const preset=defaultRhythmById.get(row.id);
+        return preset ? {...preset,hidden:row.hidden} : row;
+      });
     // Before the library existed the slider saved manual settings as preset -1.
     if (legacy && !saved?.rows && edit.preset===-1 && hasAdjustments(edit) && !rhythms.some(row=>matchesDraft(row,edit))) {
-      rhythms.push({id:builtInRhythms.length,name:"自定义",speed:edit.speed,style:edit.style,hidden:false});
+      rhythms.push({id:legacyRhythms.length,name:"自定义",speed:edit.speed,style:edit.style,hidden:false});
+    }
+    if (saved?.rows && (saved.defaultsVersion ?? 0)<rhythmDefaultsVersion) {
+      const missing = desktopRhythms.filter(preset=>!rhythms.some(row=>row.id===preset.id || row.name===preset.name));
+      rhythms.push(...missing.slice(0,Math.max(0,64-rhythms.length)));
+    }
+    if ((saved?.rows && (saved.defaultsVersion ?? 0)<rhythmDefaultsVersion) ||
+        (!saved?.rows && rhythms.length>defaultRhythms.length)) {
       try { await persistRhythms(rhythms); }
       catch (error) { status(error.message,true); }
     }
@@ -557,6 +608,30 @@
     edit.text="";
   }
   const editSource=()=>takes.find(t=>t.id===edit.sourceId);
+  // Pair saved copies with their originals within the current library.
+  let denoisedCopies=new Map();
+  function loadDenoisedCopies() {
+    try {
+      denoisedCopies=new Map(JSON.parse(localStorage.getItem(settingsPrefix+"voice.denoised")));
+    } catch {
+      denoisedCopies=new Map();
+    }
+    pruneDenoisedCopies();
+  }
+  function pruneDenoisedCopies() {
+    if (!denoisedCopies.size) return;
+    const before=denoisedCopies.size;
+    const ids=new Set(takes.map(t=>t.id));
+    for (const [copy,original] of denoisedCopies) {
+      if (!ids.has(original) || !ids.has(copy)) denoisedCopies.delete(copy);
+    }
+    if (before!==denoisedCopies.size) saveDenoisedCopies();
+  }
+  function saveDenoisedCopies() {
+    try {
+      localStorage.setItem(settingsPrefix+"voice.denoised",JSON.stringify([...denoisedCopies]));
+    } catch { /* The current session can still switch versions. */ }
+  }
   function taskLabel(item) {
     const kind=taskNames[item.kind];
     if (item.kind==="edit" && item.speed) return [kind,item.style,item.speed+"%"].filter(Boolean).join(" · ");
@@ -584,21 +659,35 @@
     // A finished source must not replace the style or move the cursor while typing.
     if (page==="edit") paintEditSource();
   }
+  function paintAudioSource(target,take,pending=null) {
+    const selected=!!(take || pending);
+    const original=get(target+"-original");
+    original.hidden=get("clear-"+target).hidden=!selected;
+    const label=original.querySelector(".take-title");
+    if (pending) label.textContent=taskLabel(pending);
+    else if (take) {
+      const filename=takeSection(take)==="material" && take.name!=="降噪录音";
+      label.textContent=(filename ? take.text : take.name) || take.text || take.name || "录音";
+    } else label.textContent="";
+    get(target+"-player").replaceChildren(...(take ? [player(take)] : []));
+    get("import-"+target).replaceChildren(tools.icon("upload"),selected?"更换音频":"导入音频");
+    get("demo-"+target+"-recording").hidden=selected || !previewPath || !window.JishengDemoRecording;
+    const control=get("denoise-"+target);
+    control.hidden=!take;
+    control.setAttribute("aria-checked",String(denoisedCopies.has(take?.id)));
+  }
   function paintEditSource() {
     const take=editSource();
     const pending=activeTasks.find(t=>t.id===edit.sourceJobId);
-    get("edit-original").hidden=get("clear-edit").hidden=!take && !pending;
+    paintAudioSource("edit",take,pending);
     get("trim-edit").hidden=!take;
     get("edit-asr").hidden=!!pending;
     get("edit-pending").hidden=!pending;
     get("edit-pending").textContent=pending ? pendingDescription(pending) : "";
-    get("edit-name").textContent=pending ? taskLabel(pending)
-      : take ? (takeSection(take)==="material" ? take.text : take.name) || "原音频" : "";
-    get("edit-player").replaceChildren(...(take ? [player(take)] : []));
     get("edit-text").value=edit.text;
     get("edit-text").disabled=!take && !pending;
     get("edit-text").readOnly=!!pending;
-    get("edit-text").placeholder=take ? "填写与音频一致的原话，中文可自动识别" : "请先选择或导入音频";
+    get("edit-text").placeholder=take ? "填写与音频一致的原话，中文可自动识别" : "请先选择、导入或录制音频";
     get("edit-count").textContent=edit.text.length+" / 1500";
   }
   function paintEdit() {
@@ -669,7 +758,7 @@
     modal("从任务选",list);
     refreshEditJobs();
   }
-  function selectEditSource(take) {
+  function selectEditSource(take,transcript) {
     if (!take) throw new Error("原音频已删除，请重新选择");
     if (take.duration>60000 && !(take.segmentFrames?.length>1)) {
       return trimForEdit(take);
@@ -677,7 +766,7 @@
     if (edit.sourceId!==take.id) {
       edit.sourceJobId="";
       edit.sourceId=take.id;
-      edit.text=takeSection(take)==="material" ? "" : take.text || "";
+      edit.text=transcript ?? (takeSection(take)==="material" ? "" : take.text || "");
     }
     queueSave();
     showPage("edit");
@@ -702,7 +791,7 @@
     speed.type="number";
     speed.inputMode="numeric";
     speed.min=80;
-    speed.max=130;
+    speed.max=get("edit-percent").max;
     speed.step=1;
     speed.required=true;
     speed.value=row?.speed ?? 100;
@@ -764,12 +853,12 @@
         return;
       }
       if (!speed.validity.valid) {
-        dialogStatus("语速请输入 80 到 130 之间的整数",true);
+        dialogStatus("语速请输入 80 到 145 之间的整数",true);
         speed.focus();
         return;
       }
-      let id=row?.id ?? builtInRhythms.length;
-      if (!row) while (rhythms.some(item=>item.id===id)) id++;
+      let id=row?.id ?? legacyRhythms.length;
+      if (!row) while (defaultRhythmById.has(id) || rhythms.some(item=>item.id===id)) id++;
       const item={id,name:value,style:prompt.value.trim(),speed:speed.valueAsNumber,hidden:row?.hidden ?? false};
       const next=row ? rhythms.map(v=>v===row ? item : v) : [...rhythms,item];
       return saveLibrary(next,!row || edit.preset===id ? item : undefined,"rhythm",view);
@@ -828,6 +917,7 @@
   async function updateState(data) {
     data ??= await api("state");
     canTranscribe = !!data.engine;
+    parallelTranscription = data.parallelTranscription===true;
     localModels = data.models;
     syncModels();
     takes = data.takes;
@@ -837,7 +927,9 @@
   }
   async function initialize(state) {
     const data = await updateState(state);
+    loadDenoisedCopies();
     supportsQueuedEdit = data.supportsQueuedEdit===true;
+    supportsDenoise = data.supportsDenoise===true;
     Object.assign(studio,freshStudio());
     speakers = data.speakers || ["女声 1", "女声 2", "男声 1", "男声 2"];
     voiceLibrary.lite = data.voiceLibrary?.lite ?? speakers.slice(0,defaultVoiceCount).map((name,id)=>({id,name,hidden:false}));
@@ -849,7 +941,7 @@
     else if (compose.useStyle!==false) {
       edit.speed=compose.speed ?? 100;
       edit.preset=compose.preset ?? 0;
-      edit.style=compose.style || (!compose.dots && builtInRhythms[edit.preset]?.style) || "";
+      edit.style=compose.style || (!compose.dots && legacyRhythms[edit.preset]?.style) || "";
     }
     if (edit.sourceId && !takes.some(t=>t.id===edit.sourceId)) clearEditSource();
     if (edit.sourceJobId && !supportsQueuedEdit) clearEditSource();
@@ -886,7 +978,7 @@
     control.replaceChildren(tools.icon(playing?"pause":"play"),make("span",playing?"暂停":"播放","screen-reader"));
   }
 
-  function player(take, range = null) {
+  function player(take, range = null, plain = false) {
     const row = make("div",undefined,"take-play");
     const label = make("output",duration(take.duration));
     const slider = make("input");
@@ -925,7 +1017,7 @@
       }
     };
     playbackLabel(play,false);
-    row.append(play,range ? slider : tools.waveform(take,slider),label);
+    row.append(play,range || plain ? slider : tools.waveform(take,slider),label);
     return row;
   }
   audio.onplay = () => { if (activePlayer && !audio.paused) playbackLabel(activePlayer.play,true); };
@@ -1113,6 +1205,7 @@
     }
   }
   function modal(title,...items) {
+    editor.cancelOpening();
     get("dialog-title").textContent = title;
     get("dialog-status").hidden = true;
     get("dialog-status").textContent = "";
@@ -1266,14 +1359,15 @@
   }
 
   const editor=createReferenceEditor({
-    get,make,button,modal,preview,player,stopAudio,dialogStatus,api,fileAction,trim,referenceText,icon:tools.icon,
+    get,make,button,modal,preview,player,stopAudio,status,dialogStatus,api,fileAction,trim,referenceText,icon:tools.icon,
     get demoFiles(){return previewPath ? usingDemoFiles : null;},
+    demoRecording:preview ? window.JishengDemoRecording : null,
+    alternateAudio, isDenoised:take=>denoisedCopies.has(take.id), keepPlayback,
     upload:uploadWave, refresh:updateState, takes:()=>takes, busy:()=>working,
     transcriptFor:take=>voiceLibrary.dots.find(row=>row.id===take.id)?.transcript ?? referenceText(take),
     back:openVoiceSettings,
     canTranscribe:()=>canTranscribe, transcriptionBlockReason, updateTranscriptionControl,
-    transcribe:take=>new Promise((resolve,reject)=>{
-      if (job || working) return reject(new Error("请等当前任务完成"));
+    transcribe:take=>parallelTranscription ? transcribeAudio(take.id) : new Promise((resolve,reject)=>{
       editorASR={resolve,reject};
       startJob("asr",{id:take.id}).catch(error=>{editorASR=null;reject(error);});
     }),
@@ -1383,7 +1477,7 @@
       group.dataset.library=key;
       rows.forEach((row,index)=>{
         const rhythm=key==="rhythm";
-        const builtIn=rhythm ? !!builtInRhythms[row.id] : key==="lite" && row.id<defaultVoiceCount;
+        const builtIn=rhythm ? defaultRhythmById.has(row.id) : key==="lite" && row.id<defaultVoiceCount;
         const selectedId=rhythm ? edit.preset : selectedVoiceId();
         const current=row.id===selectedId;
         const line=make("div",undefined,"voice-library-row");
@@ -1574,8 +1668,8 @@
     },"voice-delete")));
   }
   async function fileAction(action,payload,label,onProgress) {
-    const input=action==="pick" && ["script","txt","ref","voice","wav"].includes(payload.kind);
-    if (working || (job && (!input || recognizing()))) throw new Error("请等当前任务完成");
+    checkFileAction(action==="removeModel" || action==="importScanned" ||
+      (action==="pick" && modelFiles.some(model=>model.kind===payload.kind)));
     working = true;
     updateJobButton();
     status(label);
@@ -1645,6 +1739,7 @@
     return confirmAction("删除作品","确定删除这段音频和配音设置？",async () => {
       stopAudio();
       await fileAction("delete",{id:take.id},"正在删除");
+      pruneDenoisedCopies();
       voiceLibrary.dots = voiceLibrary.dots.filter(row=>row.id!==take.id);
       if (draft.refId === take.id) { draft.refId = ""; draft.transcript = ""; queueSave(); }
       if (studio.clone.refId === take.id) { studio.clone.refId="";studio.clone.transcript="";queueSave(); }
@@ -1751,12 +1846,12 @@
   }
   async function pick(kind,folder=false,scanOnly=false,importFound=false) {
     const model=modelFiles.find(info=>info.kind===kind);
-    if (working || (job && (model || recognizing()))) throw new Error("请等当前任务完成");
+    checkFileAction(!!model);
     const target=page;
     if (preview) {
       if (model) return previewModelPicker(modelFiles.indexOf(model),folder);
       get("browser-wave").accept=kind==="ref" ? ".wav,audio/wav" : "audio/*,.wav,.mp3,.m4a,.aac,.ogg,.flac";
-      if (previewPath) return usingDemoFiles(async select=>{
+      if (["clone","edit"].includes(target) || previewPath) return usingDemoFiles(async select=>{
         const file=await select("audio");
         if (file) await importPickedWave(file,kind,target);
       });
@@ -1886,7 +1981,7 @@
   }
 
   async function previewModelPicker(index,folder,chooseNewFolder=false) {
-    if (job || working) throw new Error("请等当前任务完成");
+    checkFileAction(true);
     const model=modelFiles[index];
     const source=previewPath;
     const state=JishengDemoDocuments.modelState(source);
@@ -1992,7 +2087,7 @@
       const card=make("section",undefined,"voice-card model-card");
       const title=make("div",undefined,"voice-title");
       let state="未导入";
-      if (model.installed) state=preview && localModels[i].installed ? "本机可用" : "已导入";
+      if (model.installed) state=i===asrIndex ? "内置" : preview && localModels[i].installed ? "本机可用" : "已导入";
       if (importedInPreview(i)) state="模拟已导入";
       const badge=make("output",state);
       if (!model.installed) badge.classList.add("model-missing");
@@ -2002,7 +2097,7 @@
       if (info.memory) specs.append(modelSpec("ram","可用内存约",info.memory));
       card.append(title,make("p",info.purpose),specs);
       const actions=make("div",undefined,"voice-options");
-      if (!model.installed) {
+      if (!model.installed && i!==asrIndex) {
         actions.classList.add("model-import-actions");
         actions.append(...modelImportButtons(info));
       }
@@ -2017,7 +2112,7 @@
       }
       if (preview && model.installed) {
         actions.append(tools.withIcon(button("导入模型",()=>showModelImport(i)),"info",true));
-      } else if (model.installed) {
+      } else if (model.installed && i!==asrIndex) {
         actions.append(tools.withIcon(button("移除模型",()=>{
           confirmAction("移除模型","移除应用里的模型文件，已生成的作品保留。",async ()=>{
             await fileAction("removeModel",{index:i},"正在移除模型");
@@ -2245,7 +2340,9 @@
   }
   let previousSubmission="",submittedAt=0;
   async function startJob(kind,data,{fillTranscript,texts}={}) {
-    if (working || recognizing() || (job && kind==="asr")) throw new Error("请等当前任务完成");
+    if (working) throw new Error("正在处理请求，请稍后再试");
+    if (recognizing()) throw new Error("正在转录原话");
+    if (job && kind==="asr") throw new Error("队列运行中，暂时无法转录原话");
     if (kind==="asr" && !canTranscribe) {
       if (models[asrIndex]) return showModelImport(asrIndex);
       throw new Error("本机转录组件未就绪");
@@ -2312,6 +2409,38 @@
       if (version===queueRevision && job) jobTimer=setTimeout(pollJob,delay);
     }
   }
+  async function transcribeAudio(id) {
+    if (!canTranscribe) throw new Error("中文识别暂不可用");
+    if (transcribing || recognizing()) throw new Error("正在转录，请稍候");
+    transcribing=true;
+    updateJobButton();
+    try {
+      return (await api("transcribe",{id})).text;
+    } finally {
+      transcribing=false;
+      updateJobButton();
+    }
+  }
+  async function recognizeSource(target) {
+    const sourceId=()=>target==="clone" ? studio.clone.refId : edit.sourceId;
+    const id=sourceId();
+    if (!parallelTranscription) return startJob("asr",{id},{fillTranscript:target});
+    const saved=pendingTranscript;
+    if (saved?.id===id && saved.target===target) {
+      pendingTranscript=null;
+      reviewTranscript(saved,saved.text);
+      return;
+    }
+    const text=await transcribeAudio(id);
+    if (sourceId()!==id) return;
+    const source={id,target};
+    if (page===target && !dialog.open) reviewTranscript(source,text);
+    else {
+      pendingTranscript={...source,text};
+      status("转录已完成，返回原话区域即可核对。");
+    }
+  }
+
   function finishTranscription(update) {
     const source=transcription;
     transcription=null;
@@ -2324,9 +2453,10 @@
       return;
     }
     if (update.state!=="transcribed") return status(update.info,true);
-    if (!source) return;
-    const {id,target}=source;
-    const text=make("textarea",update.info);
+    if (source) reviewTranscript(source,update.info);
+  }
+  function reviewTranscript({id,target}, result) {
+    const text=make("textarea",result);
     text.rows=5;
     text.setAttribute("aria-label","转录文本");
     if (target==="edit") {
@@ -2394,7 +2524,7 @@
     showPage(event.detail);
   });
   const buildDesignPresets=()=>({
-    description:tools.presetLibrary("description","design-presets","音色描述",examples,6),
+    description:tools.presetLibrary("description","design-presets","音色描述",voiceDescriptions,10,migrateVoiceDescriptions),
     "design-text":tools.presetLibrary("design-text","audition-presets","试听台词",[
       ["产品介绍","大家好，今天我们一起试试这款手机。"],
       ["日常对话","你听，外面的雨好像停了。要不要一起出去走走？"],
@@ -2406,8 +2536,9 @@
     await ready;
     const next=source==="demo" ? "/demo" : "";
     if (next===previewPath) return;
+    await editor.cancelOpening();
     if (dialog.open || window.AndroidFilePicker?.isOpen(root)) throw new Error("请先完成操作并关闭手机内的弹窗。");
-    if (job || working || savingLibrary) throw new Error("请等待当前任务完成或取消后再切换。");
+    if (transcribing || recognizing() || working || savingLibrary) throw new Error("正在处理素材，暂时无法切换作品库");
     root.inert=true;
     try {
       stopAudio();
@@ -2415,10 +2546,15 @@
       flushDraft();
       await saving;
       const state=await api("state",{},undefined,next);
-      if (job || working || savingLibrary) throw new Error("请等待当前任务完成再切换。");
+      if (transcribing || recognizing() || working || savingLibrary) throw new Error("正在处理素材，暂时无法切换作品库");
+      // The server keeps each library's queue running. Ignore late polls from the old one.
+      clearTimeout(jobTimer);
+      queueRevision++;
+      previousSubmission="";
       previewPath=next;
       settingsPrefix=next ? "demo." : "";
       transcription=null;
+      pendingTranscript=null;
       status("");
       designPresets=buildDesignPresets();
       await initialize(state);
@@ -2445,17 +2581,64 @@
     if (draft.text.length<=80) useText(draft.text);
     else tools.selectLine(draft.text,useText);
   });
-  attach("import-clone",()=>pick("voice"));
+  async function noisyExample() {
+    if (previewPath!=="/demo" || !window.JishengDemoRecording) throw new Error("请先切换到模拟数据");
+    checkFileAction();
+    const name="带底噪的示例录音";
+    const sample=takes.find(t=>t.text===name && takeSection(t)==="material");
+    if (sample) return sample;
+    working=true;
+    try {
+      const result=await uploadWave(await window.JishengDemoRecording.recording(),"ref",name);
+      return takes.find(t=>t.id===result.id);
+    } finally { working=false;updateJobButton(); }
+  }
+  function useCloneRecording(take,transcript) {
+    if (!take) throw new Error("找不到刚保存的参考录音");
+    setReference(take,"clone");
+    if (transcript!==undefined) {
+      studio.clone.transcript=transcript;
+      studioField("clone-transcript","clone","transcript");
+      queueSave();
+    }
+  }
   attach("clone-model-link",chooseCloneModel);
   attach("edit-clone",()=>editReference(takes.find(t=>t.id===studio.clone.refId),"clone",studio.clone.transcript));
   attach("clone-language",chooseCloneLanguage);
-  attach("record-clone",()=>editor.beginRecording({
-    maxSeconds:12, importKind:"ref",
-    hint:"请录制 1 至 12 秒清晰人声，满 12 秒自动结束。",
-    isActive:()=>page==="clone" && dialog.open,
-    accept:take=>setReference(take,"clone")
-  }));
-  attach("choose-clone",()=>showPage("works",{pickFor:"clone"}));
+  function recordSource(target,previewClock) {
+    const clone=target==="clone";
+    return editor.beginRecording({
+      previewClock,
+      title:clone ? "录制参考音频" : "录制原音频",
+      maxSeconds:clone ? 12 : 60,
+      importKind:clone ? "ref" : "wav",
+      hint:clone ? "请录制 1 至 12 秒清晰人声，满 12 秒自动结束。" : "录音最长 60 秒，停止后可试听和编辑。",
+      isActive:()=>page===target,
+      accept:clone ? useCloneRecording : selectEditSource
+    });
+  }
+  // Keep the first three actions in the same order. Each page supplies its own last option.
+  for (const target of ["clone","edit"]) {
+    const actions=get(target+"-page").querySelector(".audio-sources");
+    const importAudio=button("导入音频",()=>pick(target==="clone" ? "voice" : "wav"));
+    importAudio.id="import-"+target;
+    const record=button("录音",()=>recordSource(target));
+    record.id="record-"+target;
+    record.setAttribute("aria-haspopup","dialog");
+    record.setAttribute("aria-controls","voice-dialog");
+    record.prepend(tools.icon("record"));
+    const works=button("从作品选",()=>showPage("works",{pickFor:target}));
+    works.id="choose-"+target;
+    works.prepend(tools.icon("works"));
+    actions.prepend(importAudio,record,works);
+    attach("denoise-"+target,()=>toggleDenoise(target));
+    attach("demo-"+target+"-recording",async ()=>{
+      const sample=await noisyExample();
+      if (page!==target) return;
+      const accept=target==="clone" ? useCloneRecording : selectEditSource;
+      accept(sample,window.JishengDemoRecording.text);
+    });
+  }
   attach("saved-clone",()=>{
     const voices=voiceLibrary.dots.filter(row=>!row.hidden);
     const list=make("div",undefined,"saved-voices");
@@ -2473,15 +2656,117 @@
   attach("clear-clone",()=>{
     stopAudio();studio.clone.refId="";studio.clone.transcript="";queueSave();paintStudio();
   });
-  attach("clone-asr",()=>startJob("asr",{id:studio.clone.refId},{fillTranscript:"clone"}));
-  attach("choose-edit",()=>showPage("works",{pickFor:"edit"}));
+  attach("clone-asr",()=>recognizeSource("clone"));
   attach("choose-queued-edit",openEditJobs);
-  attach("import-edit",()=>pick("wav"));
   attach("trim-edit",()=>trimForEdit(editSource()));
+  async function alternateAudio(source) {
+    checkFileAction();
+    const originalId=denoisedCopies.get(source.id);
+    const other=takes.find(t=>originalId ? t.id===originalId : denoisedCopies.get(t.id)===source.id);
+    if (other) return other;
+    if (originalId) throw new Error("原音频已删除，请重新选择");
+    if (source.duration>60000) throw new Error("请先裁剪至 60 秒以内再降噪");
+    if (source.duration<100) throw new Error("音频太短，无法降噪");
+    working=true;
+    updateJobButton();
+    try {
+      let result;
+      if (preview && (previewPath || !supportsDenoise)) {
+        const file=await window.JishengDemoRecording.process(previewPath+"/audio/"+encodeURIComponent(source.id)+".wav");
+        result=await uploadWave(file,"wav","降噪录音");
+      } else {
+        const {id}=await api("denoisePreview",{id:source.id});
+        try {
+          result=await api("denoiseSave",{id});
+        } catch(error) {
+          await api("denoiseDiscard",{id}).catch(()=>{});
+          throw error;
+        }
+        await updateState();
+      }
+      const copy=takes.find(t=>t.id===result.id);
+      if (!copy) throw new Error("降噪录音已保存，请从作品中选择");
+      denoisedCopies.set(copy.id,source.id);
+      saveDenoisedCopies();
+      return copy;
+    } finally {
+      working=false;
+      updateJobButton();
+    }
+  }
+  // Read the playhead after processing so playback can continue while the filter runs.
+  function keepPlayback(container,redraw) {
+    const slider=container.querySelector("input[type=range]");
+    const active=activePlayer?.slider===slider;
+    const resume=active && !audio.paused;
+    const position=resume ? audio.currentTime*1000 : Number(slider.value);
+    if (active) stopAudio();
+    const next=redraw();
+    const seek=next.querySelector("input[type=range]");
+    seek.value=position;
+    tools.waveform.update(seek);
+    if (resume && position<Number(seek.max)-30) return next.querySelector(".take-play button").onclick();
+  }
+  async function toggleDenoise(target) {
+    const selected=()=>target==="clone" ? studio.clone.refId : edit.sourceId;
+    const source=takes.find(t=>t.id===selected());
+    if (!source) throw new Error(target==="clone" ? "请先选择参考录音" : "请先选择原音频");
+    const control=get("denoise-"+target);
+    control.disabled=true;
+    control.setAttribute("aria-busy","true");
+    try {
+      const version=await alternateAudio(source);
+      if (page!==target || dialog.open || selected()!==source.id) return;
+      const container=get(target+"-player");
+      await keepPlayback(container,()=>{
+        if (target==="clone") {
+          studio.clone.refId=version.id;
+          paintStudio();
+        } else {
+          edit.sourceId=version.id;
+          paintEditSource();
+        }
+        queueSave();
+        return container;
+      });
+    } finally {
+      control.removeAttribute("aria-busy");
+      control.disabled=false;
+    }
+  }
   attach("clear-edit",()=>{
     stopAudio();clearEditSource();paintEdit();queueSave();updateJobButton();
   });
-  attach("edit-asr",()=>startJob("asr",{id:edit.sourceId},{fillTranscript:"edit"}));
+  if (preview) window.showRecordingPreview=async (target,scene,previewClock)=>{
+    if (previewPath!=="/demo" || !["clone","edit"].includes(target)) throw new Error("请先切换到模拟数据");
+    checkFileAction();
+    if (savingLibrary) throw new Error("正在保存音色，请稍后再试");
+    if (window.AndroidFilePicker?.isOpen(root)) throw new Error("请先关闭文件选择器");
+    if (dialog.open) {
+      if (!editor.canSwitchPreview) throw new Error("请先完成手机内的操作");
+      // Wait for the previous dialog to release its audio session before reopening it.
+      const closed=new Promise(resolve=>dialog.addEventListener("close",resolve,{once:true}));
+      dialog.close();
+      await closed;
+    }
+    showPage(target);
+    if (scene==="import") return get("import-"+target).onclick();
+    if (scene==="empty") return get("clear-"+target).onclick();
+    if (scene==="recording") return recordSource(target,previewClock);
+    const sample=await noisyExample();
+    if (page!==target || dialog.open || previewPath!=="/demo") return;
+    const text=window.JishengDemoRecording.text;
+    if (target==="clone") {
+      if (studio.clone.refId!==sample.id) useCloneRecording(sample,text);
+      if (!studio.clone.text.trim() || studio.clone.text===text) {
+        studio.clone.text="清晨的风吹过窗台，新的一天开始了。";
+        studioField("clone-text","clone","text");
+        queueSave();
+      }
+    } else selectEditSource(sample,text);
+    if (scene==="denoise") await toggleDenoise(target);
+  };
+  attach("edit-asr",()=>recognizeSource("edit"));
   get("edit-text").oninput=event=>{
     edit.text=event.target.value;
     get("edit-count").textContent=edit.text.length+" / 1500";
@@ -2503,7 +2788,7 @@
     adjustEdit();
   };
   get("edit-percent").onchange=event=>{
-    if (!event.target.validity.valid) status("语速请输入 80 至 130 的整数",true);
+    if (!event.target.validity.valid) status("语速请输入 80 至 145 的整数",true);
   };
   get("script").oninput=event=>{
     changeDraft("text",event.target.value);scriptCount();
@@ -2522,7 +2807,7 @@
     if (kind==="edit") {
       const source=editSource();
       if (!source && !edit.sourceJobId) throw new Error("请先选择原音频");
-      if (!get("edit-percent").validity.valid) throw new Error("语速请输入 80 至 130 的整数");
+      if (!get("edit-percent").validity.valid) throw new Error("语速请输入 80 至 145 的整数");
       if (!/[\p{L}\p{N}]/u.test(edit.text)) throw new Error("请填写或识别音频原话");
       if (source?.duration>60000 && source.text!==edit.text) throw new Error("长音频请保留原分段台词，或先裁剪到 60 秒内");
       if (!hasAdjustments(edit)) throw new Error("请调整语气或语速");
@@ -2542,8 +2827,8 @@
   attach("close-dialog",()=>dialog.close());
   dialog.addEventListener("close",()=>{ if (activePlayer?.range || auditionButton) stopAudio(); });
   for (const [id,name] of Object.entries({
-    "choose-edit":"works","choose-queued-edit":"lines","import-edit":"upload","trim-edit":"scissors","edit-asr":"text",
-    "record-clone":"record", "choose-clone":"works", "saved-clone":"voice",
+    "choose-queued-edit":"lines","trim-edit":"scissors","edit-asr":"text",
+    "saved-clone":"voice",
     audition:"play", "design-script":"script",
     "save-description":"save", "save-design-text":"save", "clone-asr":"text",
     "import-wave":"upload",

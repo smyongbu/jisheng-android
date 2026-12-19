@@ -22,6 +22,41 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=34)
 public class SmokeTest {
+    @Test public void denoiseKeepsFullMinuteAndOriginalFile() throws Exception {
+        File source = File.createTempFile("minute-input",".wav");
+        File copy = File.createTempFile("minute-filtered",".wav");
+        try {
+            float[] samples = new float[16000*60];
+            for (int i=samples.length-16000; i<samples.length; i++)
+                samples[i] = (float)(.2*Math.sin(2*Math.PI*440*i/16000));
+            Wave.write(source,samples,16000);
+            byte[] original = Files.readAllBytes(source.toPath());
+            assertEquals(60000,VoiceDenoise.process(source,copy));
+            assertArrayEquals(original,Files.readAllBytes(source.toPath()));
+            float[] filtered = Wave.readMono(copy,24000,60);
+            assertTrue(Math.abs(filtered[filtered.length-10])>.05);
+        } finally {
+            Files.deleteIfExists(source.toPath());
+            Files.deleteIfExists(copy.toPath());
+        }
+    }
+    @Test public void denoiseAttenuatesQuietNoiseAndPreservesSpeechLevel() {
+        float[] source = new float[72000];
+        java.util.Random noise = new java.util.Random(23);
+        for (int i=0; i<source.length; i++) {
+            double tone = i>=24000 && i<48000 ? .2*Math.sin(2*Math.PI*440*i/24000) : 0;
+            source[i]=(float)(tone + .007*noise.nextGaussian());
+        }
+        float[] reduced = VoiceDenoise.denoise(source);
+        assertEquals(source.length,reduced.length);
+        double oldNoise=0,newNoise=0,oldVoice=0,newVoice=0;
+        for (int i=2000; i<22000; i++) {
+            oldNoise+=source[i]*source[i]; newNoise+=reduced[i]*reduced[i];
+            oldVoice+=source[i+24000]*source[i+24000]; newVoice+=reduced[i+24000]*reduced[i+24000];
+        }
+        assertTrue(newNoise < oldNoise*.6);
+        assertEquals(1,newVoice/oldVoice,.08);
+    }
     @Test public void voiceImportStreamsMonoAndPreservesPcmWav() throws Exception {
         File audio = File.createTempFile("voice-import",".wav");
         try {
@@ -127,7 +162,7 @@ public class SmokeTest {
         assertThrows(java.io.IOException.class,()->MainActivity.validateRhythms(library));
         rows.remove(2);
         for (Object[] invalid : new Object[][]{{"id",2147483648L},{"id",-1},{"hidden","true"},{"name","　"},
-                {"name","🎤".repeat(11)},{"style","字".repeat(81)},{"speed",131},{"speed",80.5}}) {
+                {"name","🎤".repeat(11)},{"style","字".repeat(81)},{"speed",146},{"speed",80.5}}) {
             rows.put(0,new JSONObject(custom.toString()).put((String)invalid[0],invalid[1]));
             assertThrows(java.io.IOException.class,()->MainActivity.validateRhythms(library));
         }
@@ -205,7 +240,7 @@ public class SmokeTest {
         data.put("speed",100).put("style","");
         assertThrows(java.io.IOException.class,()->MainActivity.editSettings(data,true));
         assertEquals(100,MainActivity.editSettings(data,false).getInt("speed"));
-        data.put("speed",131);
+        data.put("speed",146);
         assertThrows(java.io.IOException.class,()->MainActivity.editSettings(data,true));
         data.put("speed",110).put("text","");
         assertThrows(java.io.IOException.class,()->MainActivity.editSettings(data,true));

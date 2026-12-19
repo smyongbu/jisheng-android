@@ -13,13 +13,12 @@ import tempfile
 import threading
 import wave
 from array import array
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
-from check_mobile_flows import Preview, Workspace, tap
+from check_mobile_flows import Preview, PreviewServer, Workspace, pick_audio, tap
 from check_android_picker import check_import_session, check_model_picker, check_shared_picker
 
 
@@ -347,11 +346,6 @@ class Tour:
         tap(dialog,"取消")
         root.locator("#clear-clone").click()
         self.view("26-empty-clone")
-        root.locator("#record-clone").click()
-        expect(dialog.locator(".ref-time")).to_be_visible(timeout=10000)
-        self.modal("27-recording")
-        tap(dialog,"取消录音")
-        expect(dialog).to_be_hidden()
         root.locator("#open-works").tap()
         root.locator('[data-scope="clone"]').tap()
         card=root.locator("#takes [data-take-id]").first
@@ -360,6 +354,215 @@ class Tour:
         expect(card.locator(".take-action-panel")).to_be_visible()
         expect(root.locator("#takes .take-action-panel:visible")).to_have_count(1)
         expect(card.get_by_role("button",name="对比试听",exact=True)).to_have_count(0)
+
+    def audio_sources(self):
+        for target,extra in (("clone","我的音色"),("edit","从任务选")):
+            self.jump(target)
+            section=self.root.locator(f"#{target}-page")
+            clear=section.locator(f"#clear-{target}")
+            if clear.is_visible():
+                clear.tap()
+            actions=section.locator(".audio-sources")
+            labels=["导入音频","录音","从作品选",extra]
+            expect(actions.get_by_role("button")).to_have_text(labels)
+            expect(actions.locator("svg:visible")).to_have_count(4)
+            self.view(f"source-{target}-empty")
+            filename="户外采访录音_20261217_第一段_原声备份.wav"
+            pick_audio(self.page,target,filename,WAV)
+            name=section.locator(".audio-source-heading .take-title")
+            expect(name).to_have_text(filename)
+            expect(actions.get_by_role("button")).to_have_text(["更换音频",*labels[1:]])
+            expect(actions.locator("svg:visible")).to_have_count(0)
+            expect(section.get_by_role("switch",name="降噪")).to_be_visible()
+            self.view(f"source-{target}-selected")
+            tap(actions,"录音")
+            tap(self.dialog,"取消录音")
+            expect(name).to_have_text(filename)
+            clear.tap()
+            expect(actions.get_by_role("button")).to_have_text(labels)
+            expect(section.locator(".audio-original")).to_be_hidden()
+
+    def recording(self):
+        root, dialog = self.root, self.dialog
+        self.jump("clone")
+        self.page.evaluate("""() => {
+            navigator.mediaDevices.getUserMedia = () => { throw Error("手机预览不能调用电脑麦克风"); };
+        }""")
+        root.locator("#record-clone").click()
+        switch=dialog.get_by_role("switch",name="录音降噪")
+        expect(switch).to_have_count(0)
+        expect(dialog.get_by_role("progressbar")).to_have_attribute("max","12",timeout=10000)
+        self.modal("27-recording-off")
+        tap(dialog,"取消录音")
+        expect(dialog).to_be_hidden()
+        root.locator("#record-clone").click()
+        expect(dialog.locator(".ref-time")).to_have_text("00:02",timeout=10000)
+        with self.page.expect_response("**/api/upload") as uploaded:
+            tap(dialog,"停止录音")
+        assert uploaded.value.json().get("result",{}).get("id"), uploaded.value.text()
+        expect(dialog).to_be_hidden()
+        expect(root.locator("#clone-transcript")).to_have_value("大家好，欢迎收听今天的节目，我们一起看看这款手机。")
+        switch=root.locator(".recording-source .audio-source-heading").get_by_role("switch",name="降噪")
+        expect(switch).to_have_attribute("aria-checked","false")
+        self.view("27-clone-denoise-off")
+        root.locator("#clone-transcript").fill("这段是原话。")
+        root.locator("#clone-text").fill("这段是新台词。")
+        with self.page.expect_response("**/api/denoiseSave") as saved:
+            switch.tap()
+        assert saved.value.json().get("result",{}).get("id"), saved.value.text()
+        expect(dialog).to_be_hidden()
+        expect(switch).to_have_attribute("aria-checked","true")
+        self.view("27-clone-denoise-on")
+        for checked,name in (("false","模拟麦克风录音.wav"),("true","降噪录音")):
+            switch.tap()
+            expect(dialog).to_be_hidden()
+            expect(switch).to_have_attribute("aria-checked",checked)
+            expect(root.locator("#clone-label")).to_have_text(name)
+            expect(root.locator("#clone-transcript")).to_have_value("这段是原话。")
+            expect(root.locator("#clone-text")).to_have_value("这段是新台词。")
+        root.locator("#clear-clone").tap()
+        expect(root.locator("#denoise-clone")).to_be_hidden()
+
+    def edit_recording(self):
+        root, dialog = self.root, self.dialog
+        self.jump("edit")
+        root.locator("#record-edit").tap()
+        expect(dialog).to_have_accessible_name("正在录音")
+        expect(dialog.get_by_role("progressbar")).to_have_attribute("max","60")
+        self.modal("29-edit-recording")
+        tap(dialog,"取消录音")
+        expect(dialog).to_be_hidden()
+        root.locator("#record-edit").tap()
+        expect(dialog.locator(".ref-time")).to_have_text("00:01",timeout=12000)
+        with self.page.expect_response("**/api/upload") as uploaded:
+            tap(dialog,"停止录音")
+        assert uploaded.value.json().get("result",{}).get("id"), uploaded.value.text()
+        expect(dialog).to_be_hidden()
+        expect(root.locator("#edit-name")).to_contain_text("录音")
+        expect(root.locator("#edit-text")).to_be_enabled()
+        expect(root.locator("#edit-text")).to_have_value("大家好，欢迎收听今天的节目，我们一起看看这款手机。")
+        expect(root.locator("#denoise-edit")).to_be_visible()
+        self.view("29-edit-recorded")
+        root.locator("#edit-player").get_by_role("button",name="播放").tap()
+        expect(root.locator("#edit-player").get_by_role("button",name="暂停")).to_be_visible()
+
+    def edit_denoise(self):
+        root, dialog = self.root, self.dialog
+        self.jump("edit")
+        clear=root.locator("#clear-edit")
+        if clear.is_visible():
+            clear.tap()
+        denoise=root.locator("#edit-original #denoise-edit")
+        expect(denoise).to_have_attribute("role","switch")
+        expect(denoise).to_be_hidden()
+        audio=io.BytesIO()
+        with wave.open(audio,"wb") as wav:
+            wav.setparams((1,2,24000,0,"NONE",""))
+            wav.writeframes(WAV[44:]*6)
+        with self.page.expect_response("**/api/upload") as uploaded:
+            pick_audio(self.page,"edit","采访.wav",audio.getvalue())
+        source=uploaded.value.json()["result"]["id"]
+        expect(root.locator("#edit-name")).to_have_text("采访.wav")
+        expect(denoise).to_have_attribute("aria-checked","false")
+        root.locator("#edit-text").fill(REF)
+        root.locator("#edit-prompt").fill("亲切")
+        player=root.locator("#edit-player")
+        seek=player.locator("input[type=range]")
+        seek.evaluate("el=>{el.value=3100;el.dispatchEvent(new Event('input'))}")
+        denoise.tap()
+        expect(denoise).to_have_attribute("aria-checked","true",timeout=15000)
+        expect(dialog).to_be_hidden()
+        expect(seek).to_have_attribute("max","15600")
+        expect(seek).to_have_value("3100")
+        expect(player.get_by_role("button",name="播放")).to_be_visible()
+        assert self.page.request.get(f"/audio/{source}.wav").body()==audio.getvalue()
+        self.view("29-edit-denoise-on")
+        tap(player,"播放")
+        expect(player.get_by_role("button",name="暂停")).to_be_visible()
+        for checked,name in (("false","采访.wav"),("true","降噪录音")):
+            denoise.tap()
+            expect(denoise).to_have_attribute("aria-checked",checked)
+            expect(dialog).to_be_hidden()
+            expect(root.locator("#edit-name")).to_have_text(name)
+            expect(player.get_by_role("button",name="暂停")).to_be_visible()
+            assert int(seek.input_value())>=3000
+            expect(root.locator("#edit-text")).to_have_value(REF)
+            expect(root.locator("#edit-prompt")).to_have_value("亲切")
+        clear.tap()
+        expect(denoise).to_be_hidden()
+        root.locator("#choose-edit").tap()
+        root.locator('#takes [data-take-id="101"]').get_by_role("button",name="选择此音频").tap()
+        denoise.tap()
+        expect(denoise).to_have_attribute("aria-checked","true",timeout=15000)
+        expect(dialog).to_be_hidden()
+        expect(root.locator("#edit-text")).to_have_value(REF)
+
+    def demo_recording(self):
+        root, dialog = self.root, self.dialog
+        self.jump("clone")
+        self.page.evaluate("""() => {
+            navigator.mediaDevices.getUserMedia=()=>{throw Error("模拟录音不应访问麦克风");};
+        }""")
+        state=lambda prefix: self.page.request.post(self.page.url.rstrip("/") + prefix + "/api/state",
+          headers={"Origin":self.page.url.rstrip("/")},data={}).json()["result"]
+        local_ids=[take["id"] for take in state("")["takes"]]
+        # The desktop guide is hidden in this mobile-sized inspection.
+        def scene(name):
+            self.page.locator(f'[data-scene="{name}"]').evaluate("el=>el.click()")
+        scene("recording")
+        expect(dialog.locator(".ref-time")).to_have_text("00:04",timeout=15000)
+        expect(dialog.get_by_role("progressbar")).to_have_attribute("max","12")
+        scene("recorded")
+        expect(root.locator("#clone-label")).to_have_text("带底噪的示例录音")
+        count=len(state("/demo")["takes"])
+        scene("denoise")
+        expect(root.locator("#denoise-clone")).to_have_attribute("aria-checked","true")
+        expect(dialog).to_be_hidden()
+        count+=1
+        scene("empty")
+        expect(root.locator("#clone-label")).to_be_hidden()
+        assert len(state("/demo")["takes"])==count
+        sample=root.locator("#demo-clone-recording")
+        expect(sample).to_be_visible(timeout=15000)
+        sample.tap()
+        expect(root.locator("#clone-label")).to_have_text("带底噪的示例录音")
+        expect(root.locator("#clone-transcript")).not_to_have_value("")
+        before=len(state("/demo")["takes"])
+        root.locator("#record-clone").tap()
+        expect(dialog.get_by_role("timer")).to_be_visible()
+        tap(dialog,"取消录音")
+        expect(dialog).to_be_hidden()
+        assert len(state("/demo")["takes"])==before
+        root.locator("#record-clone").tap()
+        tap(dialog,"停止录音")
+        expect(root.locator("#clone-label")).to_have_text("模拟麦克风录音.wav")
+        expect(dialog).to_be_hidden()
+        before+=2  # Original recording and its reusable denoised copy.
+        for checked in ["true","false","true"]:
+            switch=root.locator("#denoise-clone")
+            switch.tap()
+            expect(switch).to_have_attribute("aria-checked",checked)
+            expect(dialog).to_be_hidden()
+            assert len(state("/demo")["takes"])==before
+        tap(root.locator("#clone-player"),"播放")
+        expect(root.locator("#clone-player").get_by_role("button",name="暂停")).to_be_visible()
+        expect(root.locator("#clone-label")).to_have_text("降噪录音")
+        self.jump("edit")
+        root.locator("#record-edit").tap()
+        expect(dialog.get_by_role("timer")).to_be_visible()
+        tap(dialog,"停止录音")
+        expect(root.locator("#edit-name")).to_have_text("模拟麦克风录音.wav")
+        expect(root.locator("#edit-text")).to_have_value("大家好，欢迎收听今天的节目，我们一起看看这款手机。")
+        root.locator("#denoise-edit").tap()
+        expect(root.locator("#denoise-edit")).to_have_attribute("aria-checked","true")
+        expect(dialog).to_be_hidden()
+        expect(root.locator("#edit-name")).to_have_text("降噪录音")
+        expect(root.locator("#edit-text")).to_have_value("大家好，欢迎收听今天的节目，我们一起看看这款手机。")
+        assert len(state("/demo")["takes"])==before+2
+        assert [take["id"] for take in state("")["takes"]]==local_ids
+        self.jump("clone")
+        self.page.locator('[data-source="local"]').evaluate("el=>el.click()")
+        expect(sample).to_be_hidden()
 
     def works(self):
         root, dialog = self.root, self.dialog
@@ -451,7 +654,7 @@ class Tour:
         check_import_session(self.page, self.root)
 
     def run(self):
-        for group in (self.controls,self.design,self.clone,self.works,self.models):
+        for group in (self.controls,self.design,self.clone,self.recording,self.edit_recording,self.edit_denoise,self.works,self.models,self.demo_recording,self.audio_sources):
             try:
                 self.open()
                 group()
@@ -469,7 +672,7 @@ def check(browser, size, folder):
         path.mkdir(parents=True,exist_ok=True)
     deps=Path(os.getenv("ANDROID_HOME","D:/X86/AndroidSDK")).parent/"AndroidData/Jisheng/lite-dev/testpackages"
     python_path=os.getenv("JISHENG_PREVIEW_PYTHON_PATH") or (deps if deps.is_dir() else None)
-    with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1",0),Preview) as server:
+    with tempfile.TemporaryDirectory() as work, PreviewServer(("127.0.0.1",0),Preview) as server:
         seed(Path(work))
         server.workspace=Workspace(Path(work),python_path)
         server.demo_dir=Path(work)/"demo"
@@ -514,7 +717,7 @@ if __name__=="__main__":
         print(dest,flush=True)
     with sync_playwright() as pw:
         browser=pw.chromium.launch(headless=True,executable_path=os.getenv("JISHENG_BROWSER"),
-            args=["--mute-audio","--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"])
+            args=["--mute-audio"])
         try:
             results=[check(browser,size,dest) for size in ([args.size] if args.size else SIZES)]
         finally:

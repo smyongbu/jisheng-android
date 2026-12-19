@@ -29,7 +29,7 @@ final class RenderQueue {
     }
 
     static final class Request {
-        final String id, kind, meta, loadId, encoded, script, sourceJobId;
+        final String id, kind, meta, loadId, encoded, script, sourceJobId, audioId;
         final boolean autoLoad;
         final JSONObject summary;
 
@@ -42,6 +42,7 @@ final class RenderQueue {
             JSONObject data = saved.getJSONObject("meta");
             meta = data.toString();
             script = data.optString("text");
+            audioId = data.optString("asr".equals(kind) ? "id" : "edit".equals(kind) ? "sourceId" : "refId");
             sourceJobId = "edit".equals(kind) ? data.optString("sourceJobId") : "";
             int length = script.offsetByCodePoints(0, Math.min(60, script.codePointCount(0, script.length())));
             summary = new JSONObject().put("id", id).put("kind", kind)
@@ -92,6 +93,10 @@ final class RenderQueue {
 
     Request head() { return pending.peekFirst(); }
     boolean empty() { return pending.isEmpty(); }
+    boolean usesAudio(String id) {
+        for (Request item : pending) if (id.equals(item.audioId)) return true;
+        return false;
+    }
     boolean isHead(String id) { return !empty() && head().id.equals(id); }
     boolean running() { return !running.isEmpty(); }
     boolean warm() { return expires > System.currentTimeMillis(); }
@@ -107,7 +112,7 @@ final class RenderQueue {
 
     Request add(String kind, JSONObject meta, JSONObject input, JSONArray texts) throws IOException, JSONException {
         if (!empty() && ("load".equals(kind) || "asr".equals(kind) || "asr".equals(head().kind)))
-            throw new IOException("请等当前任务完成");
+            throw new IOException("asr".equals(head().kind) ? "正在转录原话" : "队列运行中，暂时无法单独加载模型或转录");
         if (texts != null && (!"tts".equals(kind) || texts.length() < 1 || texts.length() > 100))
             throw new IOException("每次批量配音可提交 1 至 100 条台词");
         if ("edit".equals(kind) && !meta.optString("sourceJobId").isEmpty()) {

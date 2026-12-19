@@ -34,7 +34,7 @@ public final class WaveTest {
             check(Script.split("你好！\n今天试试配音。",42).equals(Arrays.asList("你好！","今天试试配音。")));
             check(Script.split("一二三🚲四五六",4).equals(Arrays.asList("一二三","🚲四五","六")));
             check(Script.tone("你好&再见", "开箱").equals("<emo desc=\"开箱\">你好&amp;再见</emo>"));
-            check(Script.rate("你好",130).equals("<rate, factor=1.3>你好</rate>"));
+            check(Script.rate("你好",145).equals("<rate, factor=1.45>你好</rate>"));
             check(Wave.duration(a) == 1000 && a.length() == 88244);
             check(Arrays.equals(Wave.peaks(a, 2), new float[]{0.5f, 1f}));
             float[] down = Wave.readMono(a, 16000, 1);
