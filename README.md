@@ -6,9 +6,9 @@
 
 **先听听四种内置音色**
 
-[▶ 女声1](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/0.wav)  [▶ 女声2](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/1.wav)  [▶ 男声1](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/2.wav)  [▶ 男声2](https://cdn.jsdelivr.net/gh/smyongbu/jisheng-android@v0.1.4/app/src/main/assets/speakers/3.wav)
+点播放，按顺序听女声 1、女声 2、男声 1、男声 2。如果没有声音，点播放器的扬声器图标取消静音。
 
-这四段参考录音读的是同一句话。也可以在即声里点「整段音色」旁的「试听」。
+https://github.com/user-attachments/assets/fd5e5a45-fbe3-44f0-a297-7eeaedf45ea0
 
 ## 第一次配音
 
